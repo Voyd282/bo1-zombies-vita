@@ -1,0 +1,8 @@
+{"id":"gunpool_cheese","name":"GUN POOL CHEESE","author":"Weapons from the Cheese Cube custom map; pack by Claude",
+ "desc":"Every original map's mystery box gets 14 BO2-style guns from the Cheese Cube map (Five-Seven, Thompson, PDW-57, Chicom CQB, MG08, HAMR, DSR 50, Ballista, AN-94, MTAR, M8A1, Skorpion EVO, SCAR-H, Ray Gun Mark II) plus stock AUG, FAMAS, Galil, Python, L96A1, G11, AK-74U. SPAS-12, RPK, FAL and Spectre leave the box. Pack-a-Punch works. Guns only.",
+ "src":"/tmp/x/cc/cheese_cube","zmap":"/tmp/w/zmap/cheese.zmap","stock":"/tmp/w/stock",
+ "guns":{"fiveseven":["pistol"],"thompson":["smg"],"pdw57":["smg"],"qcw05":["smg"],"evoskorpion":["smg"],"mg08":["mg"],"hamr":["mg"],"dsr50":["sniper"],"ballista":["sniper"],"an94":["assault"],"tar21":["assault"],"xm8":["assault"],"scar":["assault"],"raygun_mark2":["pistol",10000]},
+ "alias_re":"^(fly_|wpn_|weap_|ww_)",
+ "empty_re":"^(vehicle_|c_zom_player|p6_zm_vending|.*perk_bottle|c_t7_)",
+ "add_stock":[["aug_acog_zm","aug_acog_mk_upgraded_zm"],["famas_zm","famas_upgraded_zm"],["galil_zm","galil_upgraded_zm"],["python_zm","python_upgraded_zm"],["l96a1_zm","l96a1_upgraded_zm"],["g11_lps_zm","g11_lps_upgraded_zm"],["ak74u_zm","ak74u_upgraded_zm"]],
+ "remove_stock":["spas_zm","rpk_zm","fnfal_zm","spectre_zm"]}

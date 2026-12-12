@@ -1,0 +1,8 @@
+{"id":"gunpool_port","name":"GUN POOL PORT","author":"Weapons from the PORT custom map; pack by Claude",
+ "desc":"Every original map's mystery box gets 12 BO3-style guns from the PORT map (Bootlegger, HG 40, Kuda, PPSh-41, Weevil, Argus, KN-44, FFAR, ICR-1, Drakon, Man-O-War, Peacekeeper MK2) plus stock AUG, FAMAS, Galil, Python, L96A1, G11, AK-74U. SPAS-12, RPK, FAL and Spectre leave the box. Pack-a-Punch works. Guns only.",
+ "src":"/tmp/x/port/port","zmap":"/tmp/w/zmap/port.zmap","stock":"/tmp/w/stock",
+ "guns":{"bootlegger":["smg"],"hg40":["smg"],"kuda":["smg"],"t7ppsh":["smg"],"wvl":["smg"],"argus":["shotgun"],"arak":["assault"],"ffar":["assault"],"icr":["assault"],"drakon":["sniper"],"mnwr":["assault"],"pkmk2":["assault"]},
+ "alias_re":"^(weap_|fly_|rk5_|hg40_|t7ppsh_|kuda_|pkmk2_|ffar_|kt4_|mk3_|wpn_)",
+ "empty_re":"^(vehicle_|c_zom_player|p6_zm_vending|t6_wpn_zmb_perk_bottle_|bo3_widows|bo3_t7_ww_grenade|wpn_t7_zmb_dlc2_mirg|c_t7_)",
+ "add_stock":[["aug_acog_zm","aug_acog_mk_upgraded_zm"],["famas_zm","famas_upgraded_zm"],["galil_zm","galil_upgraded_zm"],["python_zm","python_upgraded_zm"],["l96a1_zm","l96a1_upgraded_zm"],["g11_lps_zm","g11_lps_upgraded_zm"],["ak74u_zm","ak74u_upgraded_zm"]],
+ "remove_stock":["spas_zm","rpk_zm","fnfal_zm","spectre_zm"]}

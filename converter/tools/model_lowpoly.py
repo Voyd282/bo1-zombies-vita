@@ -128,7 +128,10 @@ def meshopt():
     global _meshopt
     if _meshopt is None:
         here = os.path.dirname(os.path.abspath(__file__))
-        tried = [os.path.join(here, "meshopt.dll"), os.path.join(here, "..", "..", "build", "tools", "meshopt.dll")]
+        tried = [os.path.join(here, "meshopt.dll"), os.path.join(here, "..", "..", "build", "tools", "meshopt.dll"),
+                 os.path.join(here, "libmeshopt.so")]
+        if os.environ.get("MESHOPT_LIB"):  # (Linux: g++ -O2 -shared -fPIC -o libmeshopt.so <meshoptimizer src>/*.cpp, no module.cpp)
+            tried.insert(0, os.environ["MESHOPT_LIB"])
         path = next((p for p in tried if os.path.isfile(p)), None)
         if path is None:
             raise RuntimeError("meshopt.dll not found (build it: tools\\vita\\meshopt\\build.bat); looked in "
