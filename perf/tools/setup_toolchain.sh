@@ -35,7 +35,7 @@ build_vgl() {
   variant=$1; args=$2; d="$TC/vgl/work_$variant"
   rm -rf "$d"; mkdir -p "$d" "$TC/vgl/$variant"
   cp -R "$TC/src/vitaGL/." "$d/"
-  (cd "$d" && make clean && make -j"\${JOBS:-$(getconf _NPROCESSORS_ONLN)}" $args)
+  (cd "$d" && make clean && make -j"${JOBS:-$(getconf _NPROCESSORS_ONLN)}" $args)
   install -m 0644 "$d/libvitaGL.a" "$TC/vgl/$variant/libvitaGL.a"
 }
 build_vgl stock ""
