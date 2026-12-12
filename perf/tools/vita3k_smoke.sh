@@ -15,9 +15,9 @@ timeout "$SECS" xvfb-run -a -s "-screen 0 1280x720x24" "$V3K/AppRun" --frontend 
 status=$?
 set -e
 echo "vita3k exit $status"
-sed -n 's/.*export_sceClibPrintf\\]: //p' "$OUT/vita3k.log" | grep -v '^$' > "$OUT/app_console.txt" || true
+sed -n 's/.*export_sceClibPrintf\]: //p' "$OUT/vita3k.log" | grep -v '^$' > "$OUT/app_console.txt" || true
 cp "$FS"/ux0/data/bo1zombies/bo1_*.log "$OUT/" 2>/dev/null || true
-grep -E 'installed successfully|Booting game|The app exited' "$OUT/vita3k.log" | sed 's/^\\[[^]]*\\] //' || true
+grep -E 'installed successfully|Booting game|The app exited' "$OUT/vita3k.log" | sed 's/^\[[^]]*\] //' || true
 grep -E 'command line:|clocks:|free user memory|zone pool|Com_ERROR' "$OUT/app_console.txt" | cut -c1-400 || true
 if grep -q 'Could not find zone' "$OUT/app_console.txt"; then
   echo "VERDICT: PASS (engine init reached game-data load)"
