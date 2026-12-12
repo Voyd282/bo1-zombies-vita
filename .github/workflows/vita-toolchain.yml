@@ -1,0 +1,57 @@
+name: Vita toolchain
+
+on:
+  push:
+    branches: [main, "chore/**"]
+    paths:
+      - "perf/tools/**"
+      - "perf/sdk_check/**"
+      - "perf/TOOLCHAIN_MANIFEST.md"
+      - ".github/workflows/vita-toolchain.yml"
+  pull_request:
+    paths:
+      - "perf/tools/**"
+      - "perf/sdk_check/**"
+      - "perf/TOOLCHAIN_MANIFEST.md"
+      - ".github/workflows/vita-toolchain.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: vita-toolchain-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  linux-toolchain:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install host dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends bzip2 curl git make gcc g++ python3
+      - name: Validate shell scripts
+        run: |
+          set -eu
+          find perf/tools -maxdepth 1 -name '*.sh' -exec sh -n {} \;
+      - name: Validate Python tools
+        run: python3 -m compileall -q perf/tools
+      - name: Install pinned VitaSDK and libraries
+        run: sh perf/tools/setup_toolchain.sh "$RUNNER_TEMP/vita-tc"
+      - name: Build stock vitaGL SDK check
+        run: |
+          . "$RUNNER_TEMP/vita-tc/env.sh"
+          make -C perf/sdk_check clean all
+      - name: Verify deterministic VPK packaging
+        run: |
+          set -eu
+          . "$RUNNER_TEMP/vita-tc/env.sh"
+          make -C perf/sdk_check clean all
+          first=$(sha256sum perf/sdk_check/template.vpk | cut -d ' ' -f 1)
+          make -C perf/sdk_check clean all
+          second=$(sha256sum perf/sdk_check/template.vpk | cut -d ' ' -f 1)
+          test "$first" = "$second"
+          echo "VPK SHA-256: $first"
