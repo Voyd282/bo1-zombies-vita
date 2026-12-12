@@ -1,7 +1,7 @@
 #!/bin/sh
 # Install pinned VitaSDK and supporting libraries. Usage: sh setup_toolchain.sh [TC_DIR]
 set -eu
-TC=\${1:-\${TC:-$HOME/tc}}
+TC=${1:-${TC:-$HOME/tc}}
 mkdir -p "$TC/src" "$TC/vgl"
 TC=$(cd "$TC" && pwd)
 SDK_URL=https://github.com/vitasdk/autobuilds/releases/download/master-linux-v2.540/vitasdk-x86_64-linux-gnu-2026-05-24_12-05-02.tar.bz2
