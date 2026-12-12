@@ -6,10 +6,10 @@ mkdir -p "$TC/src" "$TC/vgl"
 TC=$(cd "$TC" && pwd)
 SDK_URL=https://github.com/vitasdk/autobuilds/releases/download/master-linux-v2.540/vitasdk-x86_64-linux-gnu-2026-05-24_12-05-02.tar.bz2
 SDK_MD5=6cce66b6a54298ca3bed50fa07b24d26
-say() { printf '\\n== %s\\n' "$*"; }
+say() { printf '\n== %s\n' "$*"; }
 if [ ! -x "$TC/vitasdk/bin/arm-vita-eabi-gcc" ]; then
   curl -fL --retry 3 -o "$TC/vsdk.tar.bz2.tmp" "$SDK_URL"
-  printf '%s  %s\\n' "$SDK_MD5" "$TC/vsdk.tar.bz2.tmp" | md5sum -c -
+  printf '%s  %s\n' "$SDK_MD5" "$TC/vsdk.tar.bz2.tmp" | md5sum -c -
   mv "$TC/vsdk.tar.bz2.tmp" "$TC/vsdk.tar.bz2"
   tar -xjf "$TC/vsdk.tar.bz2" -C "$TC"
 fi
@@ -45,9 +45,9 @@ install -m 0644 "$TC/src/vitaGL/source/vitaGL.h" "$VITASDK/arm-vita-eabi/include
 cat > "$TC/env.sh" <<EOF
 export TC="$TC"
 export VITASDK="$TC/vitasdk"
-export PATH="\\$VITASDK/bin:\\$PATH"
+export PATH="\$VITASDK/bin:\$PATH"
 export VGL_STOCK="$TC/vgl/stock" VGL_FAST="$TC/vgl/fast"
-export V3K="\\\${V3K:-$HOME/v3k/squashfs-root}"
-export FS="\\\${FS:-\\\${XDG_DATA_HOME:-$HOME/.local/share}/Vita3K/Vita3K}"
+export V3K="\\${V3K:-$HOME/v3k/squashfs-root}"
+export FS="\\${FS:-\\${XDG_DATA_HOME:-$HOME/.local/share}/Vita3K/Vita3K}"
 EOF
 say "Toolchain ready. Source $TC/env.sh"
