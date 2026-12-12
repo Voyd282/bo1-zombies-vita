@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Build the methodology test suite: one BENCH app per preset, each with its own title ID, LiveArea bubble and log.
 
-Usage: python3 build_suite.py <sprint-circle base.vpk> <out dir> [v1|v2|zl]
+Usage: python3 build_suite.py <sprint-circle base.vpk> <out dir> [v1|v2|zl|c3]
 v1 (default): the 8-app methodology suite of 2026-12-08 (on hold, superseded by v2).
 zl: the zombie LOD app (BOZB00022, bench_plan zlod).
 v2: the consolidated hardware package (EXPERIMENT_CATALOG.md): LV and LX run the lever schedule (bench_plan levers),
@@ -51,7 +51,7 @@ SUITE_C3 = [
 def main():
     base, out = sys.argv[1], sys.argv[2]
     which = sys.argv[3] if len(sys.argv) > 3 else 'v1'
-    suite = {'v2': SUITE_V2, 'zl': SUITE_ZL, 'c3': SUITE_C3}.get(which, SUITE)
+    suites = {'v1': SUITE, 'v2': SUITE_V2, 'zl': SUITE_ZL, 'c3': SUITE_C3}\n    if which not in suites:\n        raise SystemExit('unknown suite %r; choose one of: %s' % (which, ', '.join(suites)))\n    suite = suites[which]
     os.makedirs(out, exist_ok=True)
     lines = ['BO1 Zombies BENCH test suite (built from %s, MD5 %s)' % (
         os.path.basename(base), hashlib.md5(open(base, 'rb').read()).hexdigest()), '',
