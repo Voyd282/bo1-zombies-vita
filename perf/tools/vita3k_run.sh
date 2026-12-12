@@ -23,7 +23,7 @@ trap cleanup EXIT HUP INT TERM
 if [ -n "$EXTRA" ]; then
   [ -f "$CMD" ] || { echo "No $CMD (only BENCH apps accept extra cmdline)" >&2; exit 2; }
   cp "$CMD" "$OUT/cmdline.orig.txt"; RESTORE=1
-  printf '\\n%s\\n' "$EXTRA" >> "$CMD"
+  printf '\n%s\n' "$EXTRA" >> "$CMD"
 fi
 touch "$OUT/.start"
 DISP=:\${DISP:-77}
@@ -38,13 +38,13 @@ done
 kill "$VPID" 2>/dev/null || true; wait "$VPID" 2>/dev/null || true; VPID=
 kill "$XPID" 2>/dev/null || true; XPID=
 if [ "$RESTORE" -eq 1 ]; then cp "$OUT/cmdline.orig.txt" "$CMD"; RESTORE=0; fi
-sed -n 's/.*export_sceClibPrintf\\]: //p' "$OUT/vita3k.log" | grep -v '^$' > "$OUT/app_console.txt" || true
-find "$FS/ux0/data/bo1zombies" -maxdepth 1 -name '*.log' -newer "$OUT/.start" -exec cp {} "$OUT/" \\; 2>/dev/null || true
+sed -n 's/.*export_sceClibPrintf\]: //p' "$OUT/vita3k.log" | grep -v '^$' > "$OUT/app_console.txt" || true
+find "$FS/ux0/data/bo1zombies" -maxdepth 1 -name '*.log' -newer "$OUT/.start" -exec cp {} "$OUT/" \; 2>/dev/null || true
 {
   echo "ran $t seconds of $SECS"
   if [ "$t" -lt "$SECS" ]; then echo "EMULATOR/APP EXITED EARLY"; fi
   grep -aE 'Com_ERROR|Script runtime error|script compile error|ERROR: Bad|Unhandled|Sys_Error|abort|crash' "$OUT/app_console.txt" | grep -v 'is missing' | head -20 || true
-  grep -aE 'Abort|exception|Unimplemented|crash' "$OUT/vita3k.log" | sed 's/^\\[[^]]*\\] //' | sort | uniq -c | sort -rn | head -10 || true
+  grep -aE 'Abort|exception|Unimplemented|crash' "$OUT/vita3k.log" | sed 's/^\[[^]]*\] //' | sort | uniq -c | sort -rn | head -10 || true
   grep -aE 'BO1_BENCH' "$OUT/app_console.txt" | tail -3 || true
   grep -a 'BO1_FRAMEPERF' "$OUT/app_console.txt" | tail -1 | cut -c1-120 || true
 } > "$OUT/verdict.txt"
