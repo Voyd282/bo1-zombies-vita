@@ -110,3 +110,15 @@ Writes how the map stores its zombie paths (the path nodes, their links, the nod
 tree in gameworld_sp) next to the node entities of the entity string, plus every entity that is not a path node or a
 light (spawners, spawn points, zone volumes, doors). Nothing is changed. Its output decides the path data that the
 step 3 builder writes for built rooms.
+
+## Step 3, part 1: a grid of rooms (--rooms)
+
+```
+py -3 -I tools\builder\build_testroom.py C:\path\to\zombie_cod5_prototype.ff --out zombie_cod5_prototype.ff.rooms --report rooms_report.txt --rooms 2x2
+```
+
+Builds COLS x ROWS rooms of 512 units, each joined to its neighbours by a 96 x 160 doorway (two wall pieces and a
+lintel, all solid), the start room around the start points, a crate in the farthest room and a pillar in the next.
+Only faces that can be seen are drawn. The self-test walks a player-sized box from the start and checks that every
+room can be reached through the doorways and nothing lets it out. Still to come in step 3: visibility cells per room,
+zombie paths (from path_dump.py's output) and spawn points in the rooms.

@@ -16,6 +16,8 @@ scripts and AI paths stay valid. What changes:
     the map's floor material on everything instead.
 The start point comes from the map's entities (the zombie start structs, else info_player_start); --origin x y z
 overrides it. Run with --keep-props to keep the map's static models and props (a test of the room alone).
+Step 3: --rooms 2x2 builds a grid of rooms (512 units each) joined by doorways instead, the start room around the
+start points, with a crate and a pillar in the far rooms.
 
 Read-only on the source zone. The new zone goes to --out; to try it, back up the map's .ff and copy the new one in its
 place (same name), then load the map (FREE ROAM holds the zombies back). The report (--report) holds numbers and names
@@ -210,6 +212,78 @@ def plan_room(spawns, origin=None):
     sides = [(1, 0, 0), (-1, 0, 0), (0, 1, 0), (0, -1, 0)]
     boxes.append(("crate", (ax - 32, ay - 32, floor), (ax + 32, ay + 32, floor + 48), "crate", sides + [(0, 0, 1)]))
     boxes.append(("pillar", (bx - 16, by - 16, floor), (bx + 16, by + 16, top), "wall", sides))
+    return ((x0, y0, floor), (x1, y1, top)), boxes
+
+
+ROOM_SIZE = 512.0  # (--rooms: each room of the grid, inside its walls)
+DOOR_WIDTH, DOOR_HEIGHT = 96.0, 160.0
+
+
+def plan_rooms(spawns, cols, rows, origin=None):
+    """(bounds, boxes) for a grid of cols x rows rooms joined by doorways, the start room (0, 0) around the start
+    points; every wall is a solid box, and only faces that can be seen are drawn"""
+    pts = [origin] if origin else spawns
+    cx, cy = (sum(p[0] for p in pts) / len(pts), sum(p[1] for p in pts) / len(pts))
+    spread = max(max(p[k] for p in pts) - min(p[k] for p in pts) for k in range(2))
+    if spread + 2 * 64 > ROOM_SIZE:
+        raise zw.BuildError("the start points spread over %.0f units, more than one %.0f-unit room holds" % (
+            spread, ROOM_SIZE))
+    x0, y0 = math.floor(cx - ROOM_SIZE / 2), math.floor(cy - ROOM_SIZE / 2)
+    x1, y1 = x0 + cols * ROOM_SIZE, y0 + rows * ROOM_SIZE
+    floor = math.floor(min(p[2] for p in pts)) - 2
+    top = max(floor + ROOM_HEIGHT, math.ceil(max(p[2] for p in pts)) + 128)
+    W, T = WALL, WALL  # (outer walls outside the grid, inner walls centred on the room edges)
+    door_top = floor + DOOR_HEIGHT
+    boxes = [
+        ("floor", (x0 - W, y0 - W, floor - W), (x1 + W, y1 + W, floor), "floor", [(0, 0, 1)]),
+        ("ceiling", (x0 - W, y0 - W, top), (x1 + W, y1 + W, top + W), "ceiling", [(0, 0, -1)]),
+        ("wall -x", (x0 - W, y0, floor), (x0, y1, top), "wall", [(1, 0, 0)]),
+        ("wall +x", (x1, y0, floor), (x1 + W, y1, top), "wall", [(-1, 0, 0)]),
+        ("wall -y", (x0, y0 - W, floor), (x1, y0, top), "wall", [(0, 1, 0)]),
+        ("wall +y", (x0, y1, floor), (x1, y1 + W, top), "wall", [(0, -1, 0)]),
+    ]
+
+    def inner_wall(name, axis, line, a, b):
+        """a wall on the line x = line (axis 0) or y = line (axis 1) from a to b along the other axis, with a doorway in
+        its middle: two pieces and a lintel above the doorway"""
+        d0, d1 = (a + b) / 2 - DOOR_WIDTH / 2, (a + b) / 2 + DOOR_WIDTH / 2
+        n = (1, 0, 0) if axis == 0 else (0, 1, 0)
+        m = (-n[0], -n[1], 0)
+        jamb_lo = (0, 1, 0) if axis == 0 else (1, 0, 0)  # (the piece before the door shows its end to the doorway)
+        jamb_hi = (0, -1, 0) if axis == 0 else (-1, 0, 0)
+
+        def box(lo_along, hi_along, z0, z1):
+            if axis == 0:
+                return (line - T / 2, lo_along, z0), (line + T / 2, hi_along, z1)
+            return (lo_along, line - T / 2, z0), (hi_along, line + T / 2, z1)
+        out = []
+        mn, mx = box(a, d0, floor, top)
+        out.append((name + " a", mn, mx, "wall", [n, m, jamb_lo]))
+        mn, mx = box(d1, b, floor, top)
+        out.append((name + " b", mn, mx, "wall", [n, m, jamb_hi]))
+        mn, mx = box(d0, d1, door_top, top)
+        out.append((name + " lintel", mn, mx, "wall", [n, m, (0, 0, -1)]))
+        return out
+
+    for i in range(1, cols):  # walls between columns: x = const, one piece per row
+        x = x0 + i * ROOM_SIZE
+        for j in range(rows):
+            a = y0 + j * ROOM_SIZE + (T / 2 if j > 0 else 0)
+            b = y0 + (j + 1) * ROOM_SIZE - (T / 2 if j < rows - 1 else 0)
+            boxes += inner_wall("wall x%d r%d" % (i, j), 0, x, a, b)
+    for j in range(1, rows):  # walls between rows: y = const, one piece per column (these run through the crossings)
+        y = y0 + j * ROOM_SIZE
+        for i in range(cols):
+            boxes += inner_wall("wall y%d c%d" % (j, i), 1, y, x0 + i * ROOM_SIZE, x0 + (i + 1) * ROOM_SIZE)
+    # a crate in the room farthest from the start and a pillar in the next one, to walk round
+    sides = [(1, 0, 0), (-1, 0, 0), (0, 1, 0), (0, -1, 0)]
+    others = sorted(((i, j) for i in range(cols) for j in range(rows) if (i, j) != (0, 0)), key=lambda r: -(r[0] + r[1]))
+    for k, (i, j) in enumerate(others[:2]):
+        rx, ry = x0 + (i + 0.5) * ROOM_SIZE, y0 + (j + 0.5) * ROOM_SIZE
+        if k == 0:
+            boxes.append(("crate", (rx - 32, ry - 32, floor), (rx + 32, ry + 32, floor + 48), "crate", sides + [(0, 0, 1)]))
+        else:
+            boxes.append(("pillar", (rx - 16, ry - 16, floor), (rx + 16, ry + 16, top), "wall", sides))
     return ((x0, y0, floor), (x1, y1, top)), boxes
 
 
@@ -475,7 +549,7 @@ def clone_material(src, template, name, image):
 
 
 # ------------------------------------------------------------------------------------------------ the build
-def build(data, name, origin=None, map_textures=False, keep_props=False, rep=print):
+def build(data, name, origin=None, map_textures=False, keep_props=False, rep=print, rooms=None):
     t0 = time.time()
     zone, assets, strings = zw.read_zone(data, name)
     src = zw.SrcSpace(zone, strings)
@@ -495,7 +569,12 @@ def build(data, name, origin=None, map_textures=False, keep_props=False, rep=pri
     else:
         raise zw.BuildError("no start point among the map's %d entities: give one with --origin x y z" % len(ents))
     spawn0 = origin or min(spawns, key=lambda p: p[2])
-    (rmin, rmax), boxes = plan_room(spawns, origin)
+    if rooms and rooms != (1, 1):
+        (rmin, rmax), boxes = plan_rooms(spawns, rooms[0], rooms[1], origin)
+        rep("rooms: %d x %d of %.0f units joined by %.0f x %.0f doorways, %d solid boxes" % (
+            rooms[0], rooms[1], ROOM_SIZE, DOOR_WIDTH, DOOR_HEIGHT, len(boxes)))
+    else:
+        (rmin, rmax), boxes = plan_room(spawns, origin)
     rep("room: %.0f %.0f %.0f to %.0f %.0f %.0f (%.0f x %.0f, %.0f high)" % (
         rmin + rmax + (rmax[0] - rmin[0], rmax[1] - rmin[1], rmax[2] - rmin[2])))
 
@@ -776,7 +855,14 @@ def main():
     ap.add_argument("--origin", nargs=3, type=float, metavar=("X", "Y", "Z"), help="build the room around this point")
     ap.add_argument("--map-textures", action="store_true", help="the map's floor material on every face")
     ap.add_argument("--keep-props", action="store_true", help="keep the map's static models and dynamic props")
+    ap.add_argument("--rooms", metavar="COLSxROWS", help="a grid of rooms joined by doorways, e.g. 2x2 (step 3)")
     args = ap.parse_args()
+    rooms = None
+    if args.rooms:
+        m = re.match(r"^(\d+)x(\d+)$", args.rooms.lower())
+        if not m or not (1 <= int(m.group(1)) <= 8 and 1 <= int(m.group(2)) <= 8):
+            sys.exit("--rooms takes COLSxROWS, 1 to 8 each, e.g. 2x2")
+        rooms = (int(m.group(1)), int(m.group(2)))
     if os.path.abspath(args.out) == os.path.abspath(args.zone):
         sys.exit("--out must be another file: the source zone is only read")
     rep = Report()
@@ -784,7 +870,7 @@ def main():
         data = f.read()
     try:
         new = build(data, os.path.basename(args.zone), tuple(args.origin) if args.origin else None,
-                    args.map_textures, args.keep_props, rep)
+                    args.map_textures, args.keep_props, rep, rooms)
     except zw.BuildError as e:
         rep("FAILED: %s" % e)
         new = None

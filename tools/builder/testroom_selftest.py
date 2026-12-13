@@ -15,6 +15,7 @@
    byte.
 """
 import os
+import math
 import struct
 import sys
 
@@ -292,6 +293,84 @@ def test(compact, **opts):
     check("rewriting the new zone gives it back byte for byte", zw.zone_stream(again) == zw.zone_stream(new))
 
 
+def walkable(boxes, rmin, rmax, start, radius=15.0, step=16.0):
+    """the room centres a player (radius 15, standing 72 high) can reach from start, walking on the floor"""
+    z0, z1 = rmin[2] + 1, rmin[2] + 72
+
+    def free(x, y):
+        for _, mn, mx, _, _ in boxes:
+            if mx[2] <= z0 or mn[2] >= z1:
+                continue
+            if mn[0] - radius < x < mx[0] + radius and mn[1] - radius < y < mx[1] + radius:
+                return False
+        return True
+    nx, ny = int((rmax[0] - rmin[0]) / step), int((rmax[1] - rmin[1]) / step)
+    cell = lambda i, j: (rmin[0] + (i + 0.5) * step, rmin[1] + (j + 0.5) * step)
+    si, sj = int((start[0] - rmin[0]) / step), int((start[1] - rmin[1]) / step)
+    seen, todo = {(si, sj)}, [(si, sj)]
+    if not free(*cell(si, sj)):
+        return seen, False
+    while todo:
+        i, j = todo.pop()
+        for di, dj in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+            k = (i + di, j + dj)
+            if 0 <= k[0] < nx and 0 <= k[1] < ny and k not in seen and free(*cell(*k)):
+                seen.add(k)
+                todo.append(k)
+    return seen, True
+
+
+def test_rooms(compact, cols, rows):
+    print("\n== %d-byte vertices, --rooms %dx%d" % (36 if compact else 44, cols, rows))
+    data, _ = made_up_map(compact)
+    lines = []
+    new = bt.build(data, "fake.ff", rep=lambda s="": lines.append(s), rooms=(cols, rows))
+    print("  " + "\n  ".join(lines))
+    z, assets, strings = zw.read_zone(new, "built.ff")
+    check("the new zone reads back, every stream byte", True)
+    gw, cm = find(z, assets, zw.ASSET_GFXWORLD), find(z, assets, zw.ASSET_CLIPMAP)
+    src = zw.SrcSpace(z, strings)
+    (rmin, rmax), boxes = bt.plan_rooms([SPAWN], cols, rows)
+    faces = sum(len(b[4]) for b in boxes)
+    S = src.rd(gw + 16, "i")
+    check("%d surfaces, one for each face that can be seen" % faces, S == faces)
+    check("brushes: the map's 1 and the %d boxes" % len(boxes), src.rd(cm + 148, "H") == 1 + len(boxes))
+    nodes = src.ptr(cm + 60)
+    check("the new brush node holds every box", src.rd(nodes + 40 + 2, "h") == len(boxes))
+    check("the start point is in the first room", rmin[0] < SPAWN[0] < rmin[0] + bt.ROOM_SIZE and
+          rmin[1] < SPAWN[1] < rmin[1] + bt.ROOM_SIZE and rmin[2] == SPAWN[2] - 2)
+    check("doorways %g high: a player (72) fits" % bt.DOOR_HEIGHT, bt.DOOR_HEIGHT >= 72 + 16)
+    seen, ok = walkable(boxes, rmin, rmax, SPAWN)
+    centres = [(rmin[0] + (i + 0.5) * bt.ROOM_SIZE, rmin[1] + (j + 0.5) * bt.ROOM_SIZE)
+               for i in range(cols) for j in range(rows)]
+    half = bt.ROOM_SIZE / 2 - 32  # (anywhere inside the room, away from its walls: the middle holds a crate or pillar)
+    reach = [sum(abs(rmin[0] + (a + 0.5) * 16 - c[0]) < half and abs(rmin[1] + (b + 0.5) * 16 - c[1]) < half
+                 for a, b in seen) > 300 for c in centres]
+    check("every room can be walked into from the start, through the doorways (%d of %d)" % (
+        sum(reach), len(reach)), ok and all(reach))
+    check("no walking out of the rooms", all(rmin[0] < rmin[0] + (a + 0.5) * 16 < rmax[0] for a, _ in seen))
+    inner = [b for b in boxes if b[0].startswith("wall x") or b[0].startswith("wall y")]
+    lintels = [b for b in inner if b[0].endswith("lintel")]
+    links = (cols - 1) * rows + (rows - 1) * cols
+    check("%d doorways, each with its lintel" % links, len(lintels) == links)
+    stride = 36 if compact else 44
+    verts = src.read(src.ptr(gw + 504), 4 * S * stride)
+    ind = struct.unpack("<%dH" % (6 * S), src.read(src.ptr(gw + 532), 12 * S))
+    surfs = src.ptr(gw + 924)
+    faced = True
+    for i in range(S):
+        first = src.rd(surfs + 80 * i + 28, "i")
+        tri = [struct.unpack_from("<3f", verts, (first + ind[6 * i + k]) * stride) for k in range(3)]
+        n = bt.cross(bt.vsub(tri[1], tri[0]), bt.vsub(tri[2], tri[0]))
+        nl = math.sqrt(bt.dot(n, n))
+        packed = verts[(first * stride) + (32 if compact else 36):(first * stride) + (36 if compact else 40)]
+        pn = bt.unpack_normal(packed)
+        faced = faced and nl > 0 and bt.dot(n, pn) / nl > 0.99
+    check("every face's triangles face the way its normal points", faced)
+    again = zw.write_zone(src, zw.LIST, strings)
+    check("rewriting the new zone gives it back byte for byte", zw.zone_stream(again) == zw.zone_stream(new))
+
+
 def main():
     t = bt.make_texture("wall")
     check("textures: 128x128 texels", len(t) == 128 * 128)
@@ -299,6 +378,9 @@ def main():
         test(compact)
     test(True, map_textures=True)
     test(True, keep_props=True)
+    test_rooms(True, 2, 2)
+    test_rooms(False, 3, 2)
+    test_rooms(True, 1, 3)
     print("\nFAILED: %d" % len(FAILS) if FAILS else "\nall checks passed")
     return 1 if FAILS else 0
 
