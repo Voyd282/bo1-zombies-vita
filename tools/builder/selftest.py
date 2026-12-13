@@ -2,8 +2,9 @@
 
     python -I tools/builder/selftest.py
 
-1. builds two small models that share a material (written once, then by alias) and a bone list (by offset), with a
-   technique set and an image, and writes them into a zone;
+1. builds small models that share a material (written once, then by alias) and a bone list (by offset), with a
+   technique set and an image, one model with an unnamed bone, two images with their pixels in the zone, and an
+   entity string, and writes them into a zone;
 2. reads that zone back with the repo's own zone reader (converter/zonereader): every stream byte read, the shared
    parts shared;
 3. rewrites the zone with itself as the source and checks that the new stream is the same, byte for byte - the check
@@ -26,12 +27,15 @@ def check(what, ok):
         FAILS.append(what)
 
 
-def build_image(src, name):
+def build_image(src, name, pixels=b""):
+    """pixels: data kept in the zone (the engine reads it into its temp block), or none (an .iwi outside)"""
     img = src.alloc(52, 4)
-    load = src.alloc(12, 4)
+    load = src.alloc(12 + len(pixels), 4)
     src.wr(load + 0, "B", 1)  # levelCount
     src.wr(load + 4, "i", 11)  # format: DXT1
-    src.wr(load + 8, "i", 0)  # resourceSize: pixels outside the zone (an .iwi)
+    src.wr(load + 8, "i", len(pixels))  # resourceSize
+    m, o = src.region(load + 12)
+    m[o:o + len(pixels)] = pixels
     src.set_ptr(img + 0, load)
     src.wr(img + 5, "B", 2)  # semantic: color map
     src.wr(img + 12, "I", 4096)
@@ -61,7 +65,7 @@ def build_material(src, name, techset, image):
     return mat
 
 
-def build_model(src, name, material_ptr, bones=None):
+def build_model(src, name, material_ptr, bones=None, bone_name="tag_origin"):
     """a 1-bone model with one triangle; material_ptr: (target, kind, slot); bones: (target) of an earlier bone
     list to share by offset"""
     m = src.alloc(252, 4)
@@ -73,7 +77,7 @@ def build_model(src, name, material_ptr, bones=None):
         src.set_ptr(m + 8, bones, zw.K_OFFSET)
     else:
         names = src.alloc(2, 2)
-        src.set_script_string(names, "tag_origin")
+        src.set_script_string(names, bone_name)
         src.set_ptr(m + 8, names)
     src.set_ptr(m + 24, src.put(b"\0", 1))  # partClassification
     mat = src.put(struct.pack("<8f", 0, 0, 0, 1, 0, 0, 0, 2))  # baseMat: identity
@@ -118,17 +122,29 @@ def main():
     src.set_ptr(me + 0, src.cstr("maps/gp_test_room.d3dbsp"))
     src.set_ptr(me + 4, src.put(ents, 1))
     src.wr(me + 8, "i", len(ents))
-    lst = src.asset_list([(zw.ASSET_XMODEL, m1), (zw.ASSET_XMODEL, m2), (zw.ASSET_MAPENTS, me)])
+    m3 = build_model(src, "gp_test_three", (material, zw.K_ALIAS, "mat"), bone_name=None)  # (no bone name)
+    pix_a = bytes(range(64)) * 2
+    pix_b = bytes(range(255, 127, -1)) * 3
+    img_a = build_image(src, "gp_test_a", pix_a)  # two images whose pixels share the engine's temp block
+    img_b = build_image(src, "gp_test_b", pix_b)
+    lst = src.asset_list([(zw.ASSET_XMODEL, m1), (zw.ASSET_XMODEL, m2), (zw.ASSET_MAPENTS, me),
+                          (zw.ASSET_XMODEL, m3), (zw.ASSET_IMAGE, img_a), (zw.ASSET_IMAGE, img_b)])
     report = {}
     data = zw.write_zone(src, lst, report=report)
     print("written: %d bytes, pointers %s" % (len(data), report))
-    check("one pointer by alias, one by offset, three inserted",
-          report[zw.K_ALIAS] == 1 and report[zw.K_OFFSET] == 1 and report[zw.K_INSERT] == 3)
+    check("two pointers by alias, one by offset, three inserted",
+          report[zw.K_ALIAS] == 2 and report[zw.K_OFFSET] == 1 and report[zw.K_INSERT] == 3)
 
     zone, assets, strings = zw.read_zone(data, "selftest.ff")  # (raises unless every stream byte is read)
     check("the zone reader reads every byte", True)
-    check("two models and the entities", [t for t, _ in assets] == [zw.ASSET_XMODEL, zw.ASSET_XMODEL,
-                                                                     zw.ASSET_MAPENTS])
+    check("three models, the entities and two images", [t for t, _ in assets] == [
+        zw.ASSET_XMODEL, zw.ASSET_XMODEL, zw.ASSET_MAPENTS, zw.ASSET_XMODEL, zw.ASSET_IMAGE, zw.ASSET_IMAGE])
+    for (_, ia), pix in zip(assets[4:], (pix_a, pix_b)):
+        ld = zone.rd(ia, "I")
+        m, o = zone.region(ld + 12)
+        check("image %s: its pixels still there after the temp block was reused" % zw.c_string(
+            zone, zone.rd(ia + 44, "I")), zone.rd(ld + 8, "i") == len(pix) and bytes(m[o:o + len(pix)]) == pix)
+    check("a bone with no name: script string 0", zone.rd(zone.rd(assets[3][1] + 8, "I"), "H") == 0)
     e = assets[2][1]
     m, o = zone.region(zone.rd(e + 4, "I"))
     check("entity string", bytes(m[o:o + len(ents)]) == ents)

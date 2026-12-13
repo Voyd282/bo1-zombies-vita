@@ -18,6 +18,7 @@ send it back so the next step can be planned from your real maps.
 import argparse
 import collections
 import os
+import struct
 import sys
 import time
 import traceback
@@ -82,7 +83,7 @@ def survey_and_read(data, name):
 
 
 def asset_name(zone, t, header):
-    off = NAME_OFF.get(zw.SIZE_TYPE.get(t, ""), 0)
+    off = 44 if t == zw.ASSET_IMAGE else NAME_OFF.get(zw.SIZE_TYPE.get(t, ""), 0)
     try:
         return zw.c_string(zone, zone.rd(header + off, "I"))
     except Exception:
@@ -118,11 +119,22 @@ def do_zone(path, out_dir, lines):
         "SAME, byte for byte" if same else "DIFFERENT", t2 - t1, report[zw.K_INLINE], report[zw.K_INSERT],
         report[zw.K_OFFSET], report[zw.K_ALIAS], report["unshared"]))
     if not same:
-        at = next((i for i in range(min(len(old_s), len(new_s))) if old_s[i] != new_s[i]), min(len(old_s), len(new_s)))
-        lines.append("  first difference at stream byte %d (lengths %d, %d); old %s new %s" % (
-            at, len(old_s), len(new_s), old_s[at:at + 16].hex(), new_s[at:at + 16].hex()))
-        old_blocks = [int.from_bytes(old_s[8 + 4 * b:12 + 4 * b], "little") for b in range(7)]
-        lines.append("  blocks old %s new %s" % (old_blocks, report["blocks"]))
+        old_h, new_h = struct.unpack_from("<II7I", old_s), struct.unpack_from("<II7I", new_s)
+        if old_h != new_h:
+            lines.append("  header: size %d -> %d, external %d -> %d, blocks %s -> %s" % (
+                old_h[0], new_h[0], old_h[1], new_h[1], list(old_h[2:]), list(new_h[2:])))
+        ob, nb = old_s[36:], new_s[36:]
+        if ob != nb:
+            at = next((i for i in range(min(len(ob), len(nb))) if ob[i] != nb[i]), min(len(ob), len(nb)))
+            where = "the asset list and script strings"
+            for pos, t, header in report.get("asset_starts", []):
+                if pos > at:
+                    break
+                where = "%s '%s' (from its byte %d)" % (type_name(t), asset_name(zone, t, header), at - pos)
+            lines.append("  first difference after the header at byte %d (lengths %d, %d), in %s" % (
+                at, len(ob), len(nb), where))
+            lines.append("    old %s" % ob[max(at - 16, 0):at + 32].hex())
+            lines.append("    new %s" % nb[max(at - 16, 0):at + 32].hex())
     if out_dir:
         with open(os.path.join(out_dir, name), "wb") as f:
             f.write(new)

@@ -164,18 +164,59 @@ class RecordingZone(zr_runtime.Zone):
                 self.last_insert = addr
         super().wr(addr, code, value)
 
+    def region(self, addr):
+        if addr >> 28 == 1:  # (the temp block grows here: see RecordingLoader.DB_PopStreamPos)
+            m, off = self.mem[1], addr & 0x0FFFFFFF
+            if off + 64 > len(m):
+                m.extend(bytes(max(off + 64 - len(m), len(m))))
+            return m, off
+        return super().region(addr)
+
     def load_data(self, addr, size):
-        if addr >> 28 == 1 and self.ptrs:  # the temp block is reused: what was noted there is gone
-            for f in range(addr & ~3, addr + size, 4):
-                if self.ptrs.pop(f, None) is not None:
-                    self.meta.pop(f, None)
+        if addr >> 28 == 1 and size > 0:
+            m, off = self.region(addr)
+            if off + size > len(m):
+                m.extend(bytes(off + size - len(m)))
         super().load_data(addr, size)
 
 
 class RecordingLoader(zr_runtime.Loader):
+    """The engine reuses its temp block (block 0): each time the loader leaves it, its position goes back, and the
+    next structure overwrites the last (images and their pixels are read there, then copied). The writer reads the
+    source after the whole zone is loaded, so here the temp block keeps growing instead and nothing read there is
+    lost. engine position = recorded position - temp_shift; block_used holds the engine's own use of each block."""
+
     def __init__(self, zone):
         super().__init__(zone)
         self.assets = []  # (type, header address after linking)
+        self.temp_shift = 0
+        self.shift_stack = []
+        self.block_used = zone.block_used = [0] * 7
+
+    def DB_PushStreamPos(self, index):
+        self.shift_stack.append(self.temp_shift)
+        super().DB_PushStreamPos(index)
+
+    def DB_PopStreamPos(self):
+        index, pos = self.stackPos.pop()
+        shift = self.shift_stack.pop()
+        if not self.posIndex:  # (the engine goes back to pos - shift: the recording stays where it is)
+            self.temp_shift = self.pos - (pos - shift)
+        self.DB_SetStreamIndex(index)
+
+    def DB_AllocStreamPos(self, alignment):
+        if self.posIndex == 0 and self.temp_shift:  # (aligned as the engine's position is)
+            e = self.pos - self.temp_shift
+            self.pos += ((~alignment) & (e + alignment) & 0xFFFFFFFF) - e
+            return self.pos
+        return super().DB_AllocStreamPos(alignment)
+
+    def DB_IncStreamPos(self, size):
+        super().DB_IncStreamPos(size)
+        b = self.posIndex
+        end = self.pos - (self.temp_shift if b == 0 else 0) - ((b + 1) << 28)
+        if end > self.block_used[b]:
+            self.block_used[b] = end
 
     def DB_ConvertOffsetToPointer(self, field):
         super().DB_ConvertOffsetToPointer(field)
@@ -241,9 +282,13 @@ class SrcSpace:
         self.ptrs = dict(zone.ptrs) if zone else {}
         self.meta = dict(zone.meta) if zone else {}
         self.version = zone.version if zone else ZONE_VERSION
+        # the source zone's header: external size, block sizes, and how much of each block its data used
+        self.external = struct.unpack_from("<I", zone.stream, 4)[0] if zone else 0
+        self.src_blocks = list(struct.unpack_from("<7I", zone.stream, 8)) if zone else None
+        self.src_used = list(getattr(zone, "block_used", None) or [0] * 7) if zone else None
         self.build = bytearray(16)  # (offset 0 is never handed out)
         self.zone_strings = list(script_strings)  # the source zone's script string table
-        self.build_strings = []  # script strings of built structures: index k -> name
+        self.build_strings = [None]  # script strings of built structures: index k -> name (0: no string)
         self._keys = None
 
     # ---- memory
@@ -323,11 +368,14 @@ class SrcSpace:
     def script_string(self, field):
         idx = self.rd(field, "H")
         table = self.build_strings if field >> 28 == BUILD_REGION else self.zone_strings
-        if idx >= len(table) or table[idx] is None:
+        if idx >= len(table) or (table[idx] is None and idx != 0):
             raise BuildError("script string %d at 0x%08x is not in its table" % (idx, field))
-        return table[idx]
+        return table[idx]  # (index 0 with no string: the engine's "no string")
 
     def set_script_string(self, field, name):
+        if name is None:
+            self.wr(field, "H", 0)
+            return
         if name not in self.build_strings:
             self.build_strings.append(name)
         self.wr(field, "H", self.build_strings.index(name))
@@ -386,6 +434,7 @@ class EmitZone(zr_runtime.Zone):
         self.pending = {}  # new pointer field -> its source field (the new field holds -1 or -2 until followed)
         self.decided = set()
         self.alloc_src = {}  # new structure address -> its source
+        self.last_end = {}  # region -> (end of the last read there, its source's end)
         self.new_side = RegionSpans(replace=True)  # new address ranges -> (source address, stream position)
         self.src_side = RegionSpans(replace=False)  # source address ranges -> new address (never the temp block)
         self.insert_new = {}  # source insert slot (or a built slot name) -> new insert slot
@@ -397,6 +446,7 @@ class EmitZone(zr_runtime.Zone):
             if n is not None and n not in self.script_index:
                 self.script_index[n] = i
         self.counts = {K_INLINE: 0, K_INSERT: 0, K_OFFSET: 0, K_ALIAS: 0, "unshared": 0}
+        self.asset_starts = []  # (position in the new stream after its header, type, source header address)
 
     # ---- memory: blocks grow as the loader uses them
     def region(self, addr):
@@ -485,8 +535,12 @@ class EmitZone(zr_runtime.Zone):
                 self.insert_new[src_slot] = slot
 
     def src_of(self, addr):
-        if addr in self.alloc_src:
-            return self.alloc_src[addr]
+        s = self.alloc_src.pop(addr, None)  # (once: the temp block hands the same address out again)
+        if s is not None:
+            return s
+        last = self.last_end.get(addr >> 28)
+        if last is not None and last[0] == addr:  # (right after the last read in that block: its continuation)
+            return last[1]
         e = self.new_side.find(addr, touching=True)  # inside or right after an earlier read
         if e is not None:
             return e[2] + (addr - e[0])
@@ -495,6 +549,7 @@ class EmitZone(zr_runtime.Zone):
     # ---- the stream
     def _record(self, addr, s, size):
         self.new_side.add(addr, size, s, len(self.out))
+        self.last_end[addr >> 28] = (addr + size, s + size)
         if addr >> 28 != 1:  # (the temp block is reused: never a target for later references)
             self.src_side.add(s, size, addr)
 
@@ -503,6 +558,10 @@ class EmitZone(zr_runtime.Zone):
             raise BuildError("write of %d bytes" % size)
         s = self.src_of(addr)
         data = bytearray(self.src.read(s, size))
+        if addr >> 28 == 1 and self.pending:  # (temp block reused: pointers noted there before are gone)
+            for f in range(addr & ~3, addr + size, 4):
+                if self.pending.pop(f, None) is not None:
+                    self.decided.discard(f)
         for f in self.src.ptrs_in(s, size):
             off = f - s
             if off + 4 > size:
@@ -547,6 +606,13 @@ class EmitLoader(zr_runtime.Loader):
     def Load_ScriptStringCustom(self, var):
         z = self.z
         name = z.src.script_string(z.src_of(var))
+        if name is None:  # no string: index 0, which the zone's table leaves empty
+            if not z.script_order or z.script_order[0] is not None:
+                raise BuildError("a field with no script string, but the zone's string table has no empty first entry")
+            zr_runtime.Zone.wr(z, var, "H", 0)
+            e = z.new_side.find(var)
+            struct.pack_into("<H", z.out, e[3] + (var - e[0]), 0)
+            return
         if name not in z.script_index:
             z.script_index[name] = len(z.script_order)
             z.script_order.append(name)
@@ -594,27 +660,33 @@ def _emit(src, list_addr, script_order):
         L.Load_Stream(1, arr, 8 * count)
         for i in range(count):
             L.g["varXAsset"] = arr + 8 * i
+            z.asset_starts.append((len(z.out), z.rd(arr + 8 * i, "i"), src.ptr(src.ptr(lst_src + 12) + 8 * i + 4)))
             L.Load_XAsset(0)
     L.DB_PopStreamPos()
     L.Load_DelayStream()
     if z.pending:
         raise BuildError("%d pointers were never followed by the loader (a count of 0 with a pointer set?)" %
                          len(z.pending))
-    return bytes(z.out), list(L.block_end), z.script_order, dict(z.counts)
+    counts = dict(z.counts)
+    counts["asset_starts"] = z.asset_starts
+    return bytes(z.out), list(L.block_end), z.script_order, counts
 
 
 def write_zone(src, list_addr, first_strings=(None,), report=None):
     """the bytes of a zone holding the asset list at list_addr (a source or built 16-byte XAssetList).
     first_strings: what the zone's script string table starts with (a source zone's whole table, to keep its
-    indices, or just its first entry)"""
+    indices, or just its first entry). With a source zone, each block keeps the room the source asked for beyond
+    what its data used (as the converter does), and the header keeps its external size."""
     _, _, used, _ = _emit(src, list_addr, list(first_strings))  # the first pass finds the script strings,
     body, blocks, again, counts = _emit(src, list_addr, used)  # the second writes them in front
     if again != used:
         raise BuildError("script strings changed between passes")
+    if src.src_blocks:
+        blocks = [blocks[b] + max(src.src_blocks[b] - src.src_used[b], 0) for b in range(7)]
     if report is not None:
         report.update(counts)
         report["blocks"] = blocks
-    header = struct.pack("<II7I", len(body), 0, *blocks)
+    header = struct.pack("<II7I", len(body), src.external, *blocks)
     return b"IWffu100" + struct.pack("<I", src.version) + zlib.compress(header + body, 9)
 
 
