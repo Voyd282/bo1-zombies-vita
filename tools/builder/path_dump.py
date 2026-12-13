@@ -124,6 +124,25 @@ def main():
             ones = sum(bin(b).count("1") for b in src.read(vis, vis_bytes))
             lines.append("   %d bits set of %d (count^2 = %d, count*(count-1)/2 = %d)" % (
                 ones, 8 * vis_bytes, count * count, count * (count - 1) // 2))
+            # which layout? one bit per ordered pair (row i skips i): linked nodes must see each other
+            vb = src.read(vis, vis_bytes)
+
+            def bit(i, j):
+                k = i * (count - 1) + (j if j < i else j - 1)
+                return (vb[k >> 3] >> (k & 7)) & 1 if (k >> 3) < len(vb) else 0
+            linked = seen = 0
+            for i in range(count):
+                n = nodes + NODE * i
+                lp = src.ptr(n + 64)
+                for j in range(src.rd(n + 62, "H") if lp else 0):
+                    t = src.rd(lp + LINK * j + 4, "H")
+                    if t < count and t != i:
+                        linked += 1
+                        seen += bit(i, t)
+            same = sum(bit(i, j) == bit(j, i) for i in range(count) for j in range(i + 1, count))
+            lines.append("   layout check (one bit per ordered pair, row by row): linked pairs that see each other "
+                         "%d of %d; pairs that agree both ways %d of %d" % (seen, linked, same,
+                                                                            count * (count - 1) // 2))
         if tree:
             lines.append("== lookup tree (first 40 of %d, 16 bytes: axis, split, then two children or a node list):"
                          % tree_count)
@@ -139,9 +158,12 @@ def main():
                     lines.append("  [%d] axis %d dist %.1f: children %s %s" % (
                         k, axis, dist, "-" if not a else (a - tree) / TREE, "-" if not b else (b - tree) / TREE))
 
-    for t, h in assets:
-        if t != zw.ASSET_MAPENTS:
-            continue
+    ment = [h for t, h in assets if t == zw.ASSET_MAPENTS]
+    if not ment:  # (the converted maps keep their entities inside the clip map: clipMap_t + 172)
+        ment = [src.ptr(h + 172) for t, h in assets if t in (zw.ASSET_CLIPMAP, zw.ASSET_CLIPMAP_PVS) and src.ptr(h + 172)]
+    if not ment:
+        lines.append("== no entity string found")
+    for h in ment[:1]:
         text = src.string(src.ptr(h + 4)).decode("latin-1").rstrip("\0")
         ents = parse_entities(text)
         classes = collections.Counter(dict(e).get("classname", "?") for e in ents)

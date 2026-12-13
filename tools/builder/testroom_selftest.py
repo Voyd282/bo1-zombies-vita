@@ -22,6 +22,7 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import zw  # noqa: E402
 import build_testroom as bt  # noqa: E402
+import paths  # noqa: E402
 
 FAILS = []
 SPAWN = (100.0, 50.0, 1.0)
@@ -71,7 +72,9 @@ def made_up_map(compact):
     src.wr(mat + 170, "B", 3), src.set_ptr(mat + 180, tex)
 
     ents = (b'{\n"classname" "worldspawn"\n}\n{\n"classname" "script_struct"\n"targetname" "initial_spawn_points"\n'
-            b'"origin" "%g %g %g"\n}\n{\n"classname" "info_player_start"\n"origin" "900 900 50"\n}\n\0' % SPAWN)
+            b'"origin" "%g %g %g"\n}\n{\n"classname" "info_player_start"\n"origin" "900 900 50"\n}\n'
+            b'{\n"origin" "0 0 0"\n"classname" "node_pathnode"\n}\n{\n"origin" "100 0 0"\n"classname" "node_pathnode"\n}\n'
+            b'\0' % SPAWN)
     me = src.alloc(12, 4)
     src.set_ptr(me, src.cstr("maps/gp_fake.d3dbsp"))
     src.set_ptr(me + 4, src.put(ents, 1))
@@ -79,7 +82,7 @@ def made_up_map(compact):
 
     # the world
     lst = src.alloc(16, 4)
-    xassets = src.alloc(8 * 4, 4)
+    xassets = src.alloc(8 * 5, 4)
     mat_slot = xassets + 4
     gw = src.alloc(1084, 4)
     src.set_ptr(gw, src.cstr("maps/gp_fake.d3dbsp"))
@@ -172,11 +175,30 @@ def made_up_map(compact):
     src.wr(cm + 140, "I", 2), src.set_ptr(cm + 144, cms)
     src.set_ptr(cm + 172, me, zw.K_ALIAS, xassets + 8 + 4)
 
+    # the AI's path data: two nodes, linked
+    gws = src.alloc(44, 4)
+    src.set_ptr(gws, src.cstr("maps/gp_fake.d3dbsp"))
+    pd = gws + 4
+    pn = src.alloc(128 * 130, 4)
+    for i in range(2):
+        a = pn + 128 * i
+        src.wr(a, "h", 1), src.wr(a + 20, "f", 100.0 * i), src.wr(a + 36, "f", 1.0)
+        src.wr(a + 52, "i", -1), src.wr(a + 60, "h", -1), src.wr(a + 62, "H", 1)
+        src.set_ptr(a + 64, src.put(struct.pack("<fH6x", 100.0, 1 - i), 4))
+    src.wr(pd, "i", 2), src.set_ptr(pd + 4, pn), src.set_ptr(pd + 8, src.alloc(16 * 130, 4))
+    src.set_ptr(pd + 16, src.put(struct.pack("<2H", 0, 1), 2))
+    src.set_ptr(pd + 20, src.put(struct.pack("<2H", 0, 1), 2))
+    src.wr(pd + 24, "i", 1), src.set_ptr(pd + 28, src.put(b"\x03", 1))
+    tr = src.alloc(16, 4)
+    src.wr(tr, "i", -1), src.wr(tr + 8, "i", 2), src.set_ptr(tr + 12, src.put(struct.pack("<2H", 0, 1), 2))
+    src.wr(pd + 32, "i", 1), src.set_ptr(pd + 36, tr)
+
     for i, (t, h) in enumerate([(zw.ASSET_MATERIAL, mat), (zw.ASSET_MAPENTS, me), (zw.ASSET_CLIPMAP, cm),
-                                (zw.ASSET_GFXWORLD, gw)]):
+                                (zw.ASSET_GAMEWORLD_SP, gws), (zw.ASSET_GFXWORLD, gw)]):
+
         src.wr(xassets + 8 * i, "i", t)
         src.set_ptr(xassets + 8 * i + 4, h)
-    src.wr(lst + 8, "i", 4), src.set_ptr(lst + 12, xassets)
+    src.wr(lst + 8, "i", 5), src.set_ptr(lst + 12, xassets)
     report = {}
     data = zw.write_zone(src, lst, report=report)
     return data, report
@@ -289,8 +311,60 @@ def test(compact, **opts):
                                    for i in range(2)))
     check("world model uses it, brush model 1 collides no more", src.rd(cms + 28 + 36, "i") == 2 and
           src.rd(cms + 72 + 28 + 4, "i") == 0 and src.rd(cms + 72 + 28 + 36, "i") == 0)
+    (rmin, rmax), boxes = bt.plan_room([SPAWN])
+    check_paths(z, assets, src, boxes, rmin, rmax)
     again = zw.write_zone(src, zw.LIST, strings)
     check("rewriting the new zone gives it back byte for byte", zw.zone_stream(again) == zw.zone_stream(new))
+
+
+def check_paths(z, assets, src, boxes, rmin, rmax, rooms=None):
+    gws = find(z, assets, zw.ASSET_GAMEWORLD_SP)
+    nodes, links, vis, recs = paths.read(src, gws)
+    want, _, _ = paths.plan_nodes((rmin, rmax), boxes, SPAWN)
+    n = len(nodes)
+    check("zombie paths: %d nodes over the floor (the map's 2 replaced), as planned" % n,
+          n == len(want) and all(abs(a[k] - b[k]) < 1e-3 for a, b in zip(nodes, want) for k in range(3)))
+    check("every node on the floor", all(p[2] == rmin[2] for p in nodes))
+    check("node 0 is near the start", math.hypot(nodes[0][0] - SPAWN[0], nodes[0][1] - SPAWN[1]) < 100)
+    walk = paths._blocking(boxes, rmin[2], paths.STEP_UP, paths.BODY)
+    check("no node inside or against a solid box", all(paths.clear(p[:2], p[:2], walk, paths.CLEAR - 1) for p in nodes))
+    pairs = {(i, j) for i in links for j, _ in links[i]}
+    check("%d links, both ways, in node order, distances right" % len(pairs),
+          all((j, i) in pairs for i, j in pairs) and
+          all([j for j, _ in links[i]] == sorted(j for j, _ in links[i]) for i in links) and
+          all(abs(d - math.hypot(nodes[j][0] - nodes[i][0], nodes[j][1] - nodes[i][1])) < 1e-2
+              for i in links for j, d in links[i]))
+    check("every link a straight walk, clear of every box by %g" % paths.CLEAR,
+          all(paths.clear(nodes[i][:2], nodes[j][:2], walk, paths.CLEAR - 1e-3) for i, j in pairs))
+    check("every node reachable from node 0", len(paths.reachable(links)) == n)
+    check("visibility: %d bytes, one bit for each ordered pair" % len(vis), len(vis) == (n * (n - 1) + 7) // 8)
+    check("visibility: both ways, and every linked pair sees each other",
+          all(paths.vis_of(vis, n, i, j) == paths.vis_of(vis, n, j, i) for i in range(n) for j in range(n) if i != j)
+          and all(paths.vis_of(vis, n, i, j) for i, j in pairs))
+    leaves = [r[2] for r in recs if r[0] < 0]
+    check("lookup tree: %d records, each node in one leaf, and the walk to each node's point finds it" % len(recs),
+          sorted(i for lf in leaves for i in lf) == list(range(n)) and
+          all(i in paths.find_tree(recs, nodes, nodes[i]) for i in range(n)) and recs[0][0] >= 0)
+    me = find(z, assets, zw.ASSET_MAPENTS)
+    text = src.string(src.ptr(me + 4)).decode("latin-1")
+    check("entity string: %d node entities in node order, the other entities kept" % n,
+          text.count('"node_pathnode"') == n and "initial_spawn_points" in text and "info_player_start" in text and
+          '"origin" "%g %g %g"' % nodes[-1] in text and src.rd(me + 8, "i") == len(text))
+    if rooms:
+        cols, rows = rooms
+        per = [sum(rmin[0] + i * bt.ROOM_SIZE < p[0] < rmin[0] + (i + 1) * bt.ROOM_SIZE and
+                   rmin[1] + j * bt.ROOM_SIZE < p[1] < rmin[1] + (j + 1) * bt.ROOM_SIZE for p in nodes)
+               for i in range(cols) for j in range(rows)]
+        check("nodes in every room: %s" % per, all(c >= 8 for c in per))
+        doors = [b for b in boxes if b[0].endswith(" lintel")]
+        ok = True
+        for b in doors:
+            c = ((b[1][0] + b[2][0]) / 2, (b[1][1] + b[2][1]) / 2)
+            k = next((k for k, p in enumerate(nodes) if abs(p[0] - c[0]) < 1e-3 and abs(p[1] - c[1]) < 1e-3), None)
+            axis = 0 if b[2][0] - b[1][0] < b[2][1] - b[1][1] else 1  # (the wall's thin side)
+            sides = {nodes[j][axis] > c[axis] for j, _ in links[k]} if k is not None else set()
+            ok = ok and sides == {True, False}
+        check("a node in each of the %d doorways, linked into both rooms" % len(doors), ok)
 
 
 def walkable(boxes, rmin, rmax, start, radius=15.0, step=16.0):
@@ -367,6 +441,7 @@ def test_rooms(compact, cols, rows):
         pn = bt.unpack_normal(packed)
         faced = faced and nl > 0 and bt.dot(n, pn) / nl > 0.99
     check("every face's triangles face the way its normal points", faced)
+    check_paths(z, assets, src, boxes, rmin, rmax, (cols, rows))
     again = zw.write_zone(src, zw.LIST, strings)
     check("rewriting the new zone gives it back byte for byte", zw.zone_stream(again) == zw.zone_stream(new))
 

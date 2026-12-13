@@ -36,6 +36,7 @@ import time
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import zw  # noqa: E402
+import paths  # noqa: E402
 from zw import K_INLINE, K_INSERT, K_OFFSET, K_ALIAS  # noqa: E402
 
 VERSION_WORLD_COMPACT = 0x20000
@@ -824,6 +825,28 @@ def build(data, name, origin=None, map_textures=False, keep_props=False, rep=pri
             src.set_ptr(c + off, 0)
         rep("props: the map's static models and dynamic props left out")
 
+    # ---- zombie paths: the map's path nodes give way to nodes over the room's floor
+    gws = next((h for t, h in assets if t == zw.ASSET_GAMEWORLD_SP), None)
+    path_nodes = None
+    if gws is None:
+        rep("zombie paths: this zone has no path data (gameworld), so none written")
+    else:
+        old_n = src.rd(gws + 4, "i")
+        path_nodes, links, vis = paths.plan_nodes((rmin, rmax), boxes, spawn0)
+        if not path_nodes:
+            raise zw.BuildError("no room for zombie path nodes on the floor")
+        cut = len(path_nodes) - len(paths.reachable(links))
+        nl, vb, tr = paths.write(src, gws, path_nodes, links, vis)
+        rep("zombie paths: %d nodes (the map's %d replaced), %d links, %d visibility bytes, %d tree records%s" % (
+            len(path_nodes), old_n, nl, vb, tr, "" if not cut else "; WARNING: %d nodes cut off from node 0" % cut))
+        if me and src.ptr(me + 4):
+            text = src.string(src.ptr(me + 4)).decode("latin-1")
+            text, dropped = paths.node_entities(text, path_nodes)
+            raw = text.encode("latin-1")
+            src.set_ptr(me + 4, src.put(raw, 1), K_INLINE)
+            src.wr(me + 8, "i", len(raw))
+            rep("entity string: the map's %d path node entities replaced by %d" % (dropped, len(path_nodes)))
+
     # ---- write and read back
     t1 = time.time()
     report = {}
@@ -841,6 +864,12 @@ def build(data, name, origin=None, map_textures=False, keep_props=False, rep=pri
     for what_, got, want in checks:
         if got != want:
             raise zw.BuildError("read back: %s %d, expected %d" % (what_, got, want))
+    if path_nodes is not None:
+        gws2 = next(h for t, h in a2 if t == zw.ASSET_GAMEWORLD_SP)
+        n2, l2, v2, r2 = paths.read(sp, gws2)
+        if len(n2) != len(path_nodes) or sum(len(v) for v in l2.values()) != nl or len(v2) != vb or len(r2) != tr:
+            raise zw.BuildError("read back: the zombie paths differ from what was written")
+        checks.append(("path nodes", len(n2), len(path_nodes)))
     v0 = struct.unpack_from("<3f", sp.read(sp.ptr(g2 + 504), 12))
     rep("read back with the repo's zone reader: every stream byte read; %s; first vertex %.0f %.0f %.0f" % (
         ", ".join("%s %d" % (a, b) for a, _, b in checks), *v0))

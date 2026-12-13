@@ -120,5 +120,16 @@ py -3 -I tools\builder\build_testroom.py C:\path\to\zombie_cod5_prototype.ff --o
 Builds COLS x ROWS rooms of 512 units, each joined to its neighbours by a 96 x 160 doorway (two wall pieces and a
 lintel, all solid), the start room around the start points, a crate in the farthest room and a pillar in the next.
 Only faces that can be seen are drawn. The self-test walks a player-sized box from the start and checks that every
-room can be reached through the doorways and nothing lets it out. Still to come in step 3: visibility cells per room,
-zombie paths (from path_dump.py's output) and spawn points in the rooms.
+room can be reached through the doorways and nothing lets it out. Still to come in step 3: visibility cells per room
+and spawn points in the rooms.
+
+## Step 3, part 2: zombie paths (paths.py)
+
+Every build now writes its own zombie path nodes in place of the map's (the single room and --rooms alike): a node
+every 128 units over the floor, kept 16 units clear of anything solid, one in each doorway, links between near nodes a
+zombie can walk between in a straight line, node-to-node visibility at eye height, and the lookup tree. The map's
+path node entities in the entity string are swapped for the new nodes, in the same order. The layout (node, link,
+visibility bits, tree) comes from Nacht's path dump; paths.py's docstring has it. The self-test checks that every
+node is reachable from node 0, every link is a clear straight walk, visibility goes both ways, the tree finds every
+node, and the zone rewrites byte for byte. path_dump.py now also checks the visibility layout and finds the entity
+string inside the clip map.
