@@ -99,3 +99,14 @@ brushes and leafs.
   the room is seen.
 - The room keeps Nacht's visibility cells and lighting. Where the room's walls stand inside what were Nacht's walls,
   the light can be dark or odd; that is expected for this test.
+
+## Step 3 helper: path_dump.py (read only)
+
+```
+py -3 -I tools\builder\path_dump.py C:\path\to\bo1zombies\zone\zombie_cod5_prototype.ff --out path_dump.txt
+```
+
+Writes how the map stores its zombie paths (the path nodes, their links, the node-to-node visibility and the lookup
+tree in gameworld_sp) next to the node entities of the entity string, plus every entity that is not a path node or a
+light (spawners, spawn points, zone volumes, doors). Nothing is changed. Its output decides the path data that the
+step 3 builder writes for built rooms.
