@@ -20,7 +20,7 @@ for later references to an asset), by offset (a structure written earlier) or by
 
 | Step | What | State |
 | --- | --- | --- |
-| 1 | `rewrite_zone.py`: rewrite your converted zones with the writer and check they come out byte for byte the same; survey what each map's world holds | ready to run |
+| 1 | `rewrite_zone.py`: rewrite your converted zones with the writer and check they come out byte for byte the same; survey what each map's world holds | done: 28 of 28 of your converted zones rewrite byte for byte (2026-12-13) |
 | 2 | Test room: an original room (floor, walls, collision, light) written into a map zone, walkable with FREE ROAM | next, planned from your step 1 report |
 | 3 | Bigger areas: collision and visibility for many rooms, then AI paths, zones and spawners so zombies can walk | later |
 | 4 | Town: the area `cut_area.py` cuts from your TranZit export, through this builder | later |

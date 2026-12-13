@@ -34,7 +34,7 @@ try:
 except Exception:  # (a name list only: the numbers do instead)
     ASSET_NAMES = []
 
-WORLD_TYPES = {zw.ASSET_CLIPMAP, zw.ASSET_COMWORLD, zw.ASSET_GAMEWORLD_SP, zw.ASSET_MAPENTS, zw.ASSET_GFXWORLD}
+WORLD_TYPES = {zw.ASSET_CLIPMAP, zw.ASSET_CLIPMAP_PVS, zw.ASSET_COMWORLD, zw.ASSET_GAMEWORLD_SP, zw.ASSET_MAPENTS, zw.ASSET_GFXWORLD}
 NAME_OFF = {"LocalizeEntry": 4}
 
 
