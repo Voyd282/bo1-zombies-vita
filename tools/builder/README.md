@@ -41,6 +41,16 @@ AI paths, entities). The report holds names and sizes only. Send it back: it dec
 Nothing is written next to your zones. `--out <folder>` saves the rewritten zones too; when the check says "same"
 they hold exactly the same data, so there is nothing to test in Vita3K yet.
 
+
+## Step 2 prep: a closer look at a map's world
+
+`world_dump.py` writes one map's world structures word by word (which words are pointers, which are counts), the first
+records of each array, and the start of its entity string. It changes nothing.
+
+```
+py -3 -I tools\builder\world_dump.py C:\path\to\bo1zombies\zone\zombie_cod5_prototype.ff --out world_dump.txt
+```
+
 ## Checking the tools here
 
 ```
