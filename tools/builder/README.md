@@ -21,7 +21,7 @@ for later references to an asset), by offset (a structure written earlier) or by
 | Step | What | State |
 | --- | --- | --- |
 | 1 | `rewrite_zone.py`: rewrite your converted zones with the writer and check they come out byte for byte the same; survey what each map's world holds | done: 28 of 28 of your converted zones rewrite byte for byte (2026-12-13) |
-| 2 | Test room: an original room (floor, walls, collision, light) written into a map zone, walkable with FREE ROAM | next, planned from your step 1 report |
+| 2 | `build_testroom.py`: an original room (floor, walls, ceiling, a crate, a pillar, collision, the map's light) written into Nacht's zone, walkable with FREE ROAM | built and tested on a made-up zone; waiting on your test in Vita3K |
 | 3 | Bigger areas: collision and visibility for many rooms, then AI paths, zones and spawners so zombies can walk | later |
 | 4 | Town: the area `cut_area.py` cuts from your TranZit export, through this builder | later |
 
@@ -51,6 +51,29 @@ records of each array, and the start of its entity string. It changes nothing.
 py -3 -I tools\builder\world_dump.py C:\path\to\bo1zombies\zone\zombie_cod5_prototype.ff --out world_dump.txt
 ```
 
+## Step 2: build the test room into Nacht
+
+```
+py -3 -I tools\builder\build_testroom.py C:\path\to\bo1zombies\zone\zombie_cod5_prototype.ff --out zombie_cod5_prototype.ff.testroom --report testroom_report.txt
+```
+
+It reads Nacht's zone (it changes nothing there) and writes a new zone with the room in place of Nacht's world, around
+the players' start point:
+
+- **Drawing:** Nacht's surfaces and props go; the room's 15 faces come in, with 4 original textures made by the script
+  (concrete floor, brick walls and pillar, plaster ceiling, wooden crate), on copies of the material of the floor under
+  the start point. Nacht's lighting (lightmap, light grid, sun) stays, so the room is lit like that spot of Nacht.
+- **Collision:** 8 solid boxes (floor, ceiling, 4 walls, crate, pillar). Nothing else in the map collides.
+- **Kept:** entities, scripts, AI paths, spawners: the game still loads Nacht's scripts. Play it with FREE ROAM so no
+  zombies come (they would walk through the room's walls).
+
+To try it: back up `zombie_cod5_prototype.ff`, copy the new file in its place under that name, and load Nacht in
+Vita3K with the FREE ROAM modifier. Copy the backup back to undo.
+
+Options: `--map-textures` keeps the floor's own material on every face (no new images); `--keep-props` keeps Nacht's
+static models and props (they float around the room, as a test of drawing only); `--origin x y z` builds the room
+around another point.
+
 ## Checking the tools here
 
 ```
@@ -60,8 +83,19 @@ python3 -I tools/builder/selftest.py
 Builds two small models that share a material and a bone list, plus a map entity string, writes them into a zone,
 reads it back with the zone reader, and rewrites it: the stream must come out byte for byte the same.
 
+```
+python3 -I tools/builder/testroom_selftest.py
+```
+
+Builds a small made-up map (world, collision, lightmaps, a material, entities), builds the room into it with both
+vertex layouts and each option, reads the result back and checks the room's surfaces, materials, images, cells,
+brushes and leafs.
+
 ## Limits
 
 - Structures built from scratch (not copied from your zones) go out inline unless the builder marks them shared, so a
   structure two assets use is written twice. Fine for a test room.
-- Tested on made-up structures only. Your step 1 report is the first test on real map data.
+- `build_testroom.py` is tested on a made-up map only. Its first run on Nacht is yours, and Vita3K is the first place
+  the room is seen.
+- The room keeps Nacht's visibility cells and lighting. Where the room's walls stand inside what were Nacht's walls,
+  the light can be dark or odd; that is expected for this test.
