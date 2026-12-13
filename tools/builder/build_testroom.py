@@ -286,6 +286,7 @@ class World:
         self.indices = struct.unpack("<%dH" % icount, src.read(src.ptr(gw + 532), 2 * icount))
         self.surfaces = src.ptr(gw + 924)
         self.static_count = src.rd(gw + 844, "I")
+        self.lit = (src.rd(gw + 848, "I"), src.rd(gw + 852, "I"))  # the opaque lit surfaces (decals follow them)
         rep("world: %d vertices of %d bytes, %d indices, %d static surfaces of %d" % (
             self.vcount, self.stride, icount, self.static_count, src.rd(gw + 16, "i")))
 
@@ -301,6 +302,12 @@ class World:
         return dict(addr=a, first=src.rd(a + 28, "i"), vc=src.rd(a + 32, "H"), tc=src.rd(a + 34, "H"),
                     base=src.rd(a + 36, "i"), layer=src.rd(a + 12, "i"), himip=src.rd(a + 40, "f"),
                     stream2=src.rd(a + 44, "i"))
+
+    def material_name(self, s):
+        m = self.src.ptr(self.surf(s)["addr"] + 48)
+        if not m or not self.src.ptr(m):
+            return "?"
+        return self.src.string(self.src.ptr(m)).decode("latin-1")[:-1]
 
     def triangles(self):
         """(surface, v0, v1, v2) of the static surfaces"""
@@ -380,17 +387,26 @@ def survey(world, spawn, rep):
         if z > spawn[2] + 8:
             continue
         d = world.surf(s)
-        score = (miss, spawn[2] - z, d["stream2"] != -1, d["vc"] < 4)
+        # a decal or blend layer draws see-through over the floor under it, so only an opaque lit surface will do
+        lit = world.lit[0] <= s < world.lit[1]
+        mname = world.material_name(s).lower()
+        alpha = world.verts[a * world.stride + world.o_color + 3]
+        bad = (not lit) + ("decal" in mname or "blend" in mname)
+        score = (bad, miss, spawn[2] - z, alpha != 255, d["stream2"] != -1, d["vc"] < 4)
         if best is None or score < best[0]:
             best = (score, s, (a, b, c), (l1, l2, l3))
     if best is None:
         raise zw.BuildError("no floor triangle in the map at or below the start point")
-    (miss, below, _, _), s, (a, b, c), (l1, l2, l3) = best
+    (bad, miss, below, _, _, _), s, (a, b, c), (l1, l2, l3) = best
     lmap = tuple(sum(w * struct.unpack_from("<f", world.verts, v * world.stride + world.o_lmap + 4 * k)[0]
                      for w, v in ((l1, a), (l2, b), (l3, c))) for k in range(2))
-    color = world.verts[a * world.stride + world.o_color:a * world.stride + world.o_color + 4]
-    rep("template: surface %d, %.0f units below the start%s, lightmap coordinate (%.4f, %.4f), color %s" % (
-        s, below, "" if miss == 0 else " (nearest floor, %.0f units away)" % miss, lmap[0], lmap[1], color.hex()))
+    # the room is solid: the vertex color keeps the map's tint but is always fully opaque
+    color = world.verts[a * world.stride + world.o_color:a * world.stride + world.o_color + 3] + b"\xff"
+    rep("template: surface %d (%s, %s), %.0f units below the start%s, lightmap coordinate (%.4f, %.4f), color %s" % (
+        s, world.material_name(s), "opaque lit" if world.lit[0] <= s < world.lit[1] else "NOT in the lit range",
+        below, "" if miss == 0 else " (nearest floor, %.0f units away)" % miss, lmap[0], lmap[1], color.hex()))
+    if bad:
+        rep("  WARNING: no opaque lit floor near the start; the room may draw see-through")
     return sign, normals, s, lmap, bytes(color)
 
 

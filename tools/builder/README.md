@@ -61,7 +61,7 @@ It reads Nacht's zone (it changes nothing there) and writes a new zone with the 
 the players' start point:
 
 - **Drawing:** Nacht's surfaces and props go; the room's 15 faces come in, with 4 original textures made by the script
-  (concrete floor, brick walls and pillar, plaster ceiling, wooden crate), on copies of the material of the floor under
+  (concrete floor, brick walls and pillar, plaster ceiling, wooden crate), on copies of the material of the nearest opaque floor (never a decal or blend layer) under
   the start point. Nacht's lighting (lightmap, light grid, sun) stays, so the room is lit like that spot of Nacht.
 - **Collision:** 8 solid boxes (floor, ceiling, 4 walls, crate, pillar). Nothing else in the map collides.
 - **Kept:** entities, scripts, AI paths, spawners: the game still loads Nacht's scripts. Play it with FREE ROAM so no

@@ -89,9 +89,9 @@ def made_up_map(compact):
         for i, p in enumerate(quads[2 * q]):
             uv = struct.pack("<4f", i & 1, i >> 1, 0.25 + 0.5 * (p[0] + 1000) / 2000, 0.25 + 0.5 * (p[1] + 1000) / 2000)
             if compact:
-                vb += struct.pack("<3f", *p) + bytes([200, 190, 180, 255]) + uv + quads[2 * q + 1]
+                vb += struct.pack("<3f", *p) + bytes([200, 190, 180, 1]) + uv + quads[2 * q + 1]
             else:
-                vb += struct.pack("<3f", *p) + bytes(4) + bytes([200, 190, 180, 255]) + uv + quads[2 * q + 1] + bytes(4)
+                vb += struct.pack("<3f", *p) + bytes(4) + bytes([200, 190, 180, 1]) + uv + quads[2 * q + 1] + bytes(4)
     src.wr(gw + 500, "I", 8)
     src.set_ptr(gw + 504, src.put(bytes(vb)))
     lb = bytes(range(16))
@@ -207,6 +207,8 @@ def test(compact, **opts):
     first = struct.unpack_from("<4f", verts, 16 if compact else 20)
     check("lightmap coordinate from the floor under the start", abs(first[2] - (0.25 + 0.5 * 1100 / 2000)) < 0.01
           and abs(first[3] - (0.25 + 0.5 * 1050 / 2000)) < 0.01)
+    cols = {verts[i * stride + (12 if compact else 16):i * stride + (16 if compact else 20)] for i in range(60)}
+    check("vertex color: the map's tint, fully opaque (the map's own alpha was 1)", cols == {bytes([200, 190, 180, 255])})
     floor_n = verts[(32 if compact else 36):(36 if compact else 40)]
     check("floor normal taken from the map's own up normal", floor_n == bytes([127, 127, 254, 64]))
     ind = struct.unpack("<%dH" % (6 * S), src.read(src.ptr(gw + 532), 12 * S))
