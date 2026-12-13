@@ -173,7 +173,8 @@ def make_texture(kind, seed=1):
 def r5g6b5(texels):
     data = bytearray()
     for r, g, b in texels:
-        data += struct.pack("<H", (int(r * 31 + 0.5) << 11) | (int(g * 63 + 0.5) << 5) | int(b * 31 + 0.5))
+        # (the Vita build reads these 16 bits with blue on top: red-brown bricks came out blue in Vita3K)
+        data += struct.pack("<H", (int(b * 31 + 0.5) << 11) | (int(g * 63 + 0.5) << 5) | int(r * 31 + 0.5))
     return bytes(data)
 
 
@@ -443,6 +444,8 @@ def clone_material(src, template, name, image):
         kind, slot = src.meta.get(f, (K_INLINE, None))
         if kind == K_INSERT:  # (written with the template: refer to it)
             kind = K_ALIAS
+        elif kind == K_INLINE and f - template == 176:  # (the technique set, written whole with the template:
+            kind, slot = K_ALIAS, f  # refer to the template's field, or the engine adds the same asset twice)
         src.ptrs[mat + (f - template)] = src.ptrs[f]
         src.meta[mat + (f - template)] = (kind, slot)
     src._keys = None
@@ -460,9 +463,13 @@ def clone_material(src, template, name, image):
             else:
                 src.set_ptr(nf, image, K_INSERT, "img/" + name)
             replaced += 1
-        elif f in src.ptrs:
+        elif f in src.ptrs:  # another map (normal, specular...): the template's own image, never a second copy
             kind, slot = src.meta.get(f, (K_INLINE, None))
-            src.set_ptr(nf, src.ptrs[f], K_ALIAS if kind == K_INSERT else kind, slot)
+            if kind == K_INSERT:
+                kind = K_ALIAS
+            elif kind == K_INLINE:  # (written whole with the template: the field that then holds its pointer)
+                kind, slot = K_ALIAS, f
+            src.set_ptr(nf, src.ptrs[f], kind, slot)
     src.set_ptr(mat + 180, table, K_INLINE)
     return mat, replaced
 

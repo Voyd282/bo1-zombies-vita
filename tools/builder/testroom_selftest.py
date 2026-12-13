@@ -62,10 +62,12 @@ def made_up_map(compact):
     mat = src.alloc(192, 4)
     src.set_ptr(mat, src.cstr("gp_fake_floor"))
     src.set_ptr(mat + 176, ts, zw.K_INSERT, "ts")
-    tex = src.alloc(32, 4)
+    nml = image(src, "gp_fake_floor_nml", 0x31545844, 4, 4, bytes(8), 5)
+    tex = src.alloc(48, 4)
     src.wr(tex + 7, "B", 2), src.set_ptr(tex + 12, col, zw.K_INSERT, "col")
     src.wr(tex + 16 + 7, "B", 5), src.set_ptr(tex + 16 + 12, col, zw.K_ALIAS, "col")  # (a second map: kept)
-    src.wr(mat + 170, "B", 2), src.set_ptr(mat + 180, tex)
+    src.wr(tex + 32 + 7, "B", 5), src.set_ptr(tex + 32 + 12, nml)  # (a map written whole with the material)
+    src.wr(mat + 170, "B", 3), src.set_ptr(mat + 180, tex)
 
     ents = (b'{\n"classname" "worldspawn"\n}\n{\n"classname" "script_struct"\n"targetname" "initial_spawn_points"\n'
             b'"origin" "%g %g %g"\n}\n{\n"classname" "info_player_start"\n"origin" "900 900 50"\n}\n\0' % SPAWN)
@@ -236,6 +238,8 @@ def test(compact, **opts):
               src.read(ld + 12, 64) == bt.r5g6b5(bt.make_texture("floor"))[:64])
         check("the material's other map is still the map's own", src.ptr(tex + 16 + 12) == src.ptr(
             src.ptr(find(z, assets, zw.ASSET_MATERIAL) + 180) + 12))
+        check("the map written whole with the material is shared, not written again",
+              src.ptr(tex + 32 + 12) == src.ptr(src.ptr(find(z, assets, zw.ASSET_MATERIAL) + 180) + 32 + 12))
         check("the technique set is shared with the map's material",
               src.ptr(m + 176) == src.ptr(find(z, assets, zw.ASSET_MATERIAL) + 176))
         check("the material list holds the 4 new materials", src.rd(gw + 628, "i") == 5)
