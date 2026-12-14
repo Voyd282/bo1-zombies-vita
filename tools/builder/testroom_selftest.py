@@ -26,6 +26,7 @@ import paths  # noqa: E402
 
 FAILS = []
 SPAWN = (100.0, 50.0, 1.0)
+PROP = (260.0, 150.0)  # (a model the map leaves standing in the room, like Nacht's mobile generator)
 
 
 def check(what, ok):
@@ -74,7 +75,8 @@ def made_up_map(compact):
     ents = (b'{\n"classname" "worldspawn"\n}\n{\n"classname" "script_struct"\n"targetname" "initial_spawn_points"\n'
             b'"origin" "%g %g %g"\n}\n{\n"classname" "info_player_start"\n"origin" "900 900 50"\n}\n'
             b'{\n"origin" "0 0 0"\n"classname" "node_pathnode"\n}\n{\n"origin" "100 0 0"\n"classname" "node_pathnode"\n}\n'
-            b'\0' % SPAWN)
+            b'{\n"classname" "script_model"\n"model" "gp_fake_generator"\n"origin" "%g %g 2"\n}\n'
+            b'\0' % (SPAWN + PROP))
     me = src.alloc(12, 4)
     src.set_ptr(me, src.cstr("maps/gp_fake.d3dbsp"))
     src.set_ptr(me + 4, src.put(ents, 1))
@@ -320,13 +322,17 @@ def test(compact, **opts):
 def check_paths(z, assets, src, boxes, rmin, rmax, rooms=None):
     gws = find(z, assets, zw.ASSET_GAMEWORLD_SP)
     nodes, links, vis, recs = paths.read(src, gws)
-    want, _, _ = paths.plan_nodes((rmin, rmax), boxes, SPAWN)
+    me = find(z, assets, zw.ASSET_MAPENTS)
+    ents = bt.parse_entities(src.string(src.ptr(me + 4)).decode("latin-1"))
+    props = paths.prop_obstacles(ents, (rmin, rmax))
+    check("the map's model in the rooms is found and kept clear of", len(props) == 1)
+    want, _, _ = paths.plan_nodes((rmin, rmax), boxes + props, SPAWN)
     n = len(nodes)
     check("zombie paths: %d nodes over the floor (the map's 2 replaced), as planned" % n,
           n == len(want) and all(abs(a[k] - b[k]) < 1e-3 for a, b in zip(nodes, want) for k in range(3)))
     check("every node on the floor", all(p[2] == rmin[2] for p in nodes))
     check("node 0 is near the start", math.hypot(nodes[0][0] - SPAWN[0], nodes[0][1] - SPAWN[1]) < 100)
-    walk = paths._blocking(boxes, rmin[2], paths.STEP_UP, paths.BODY)
+    walk = paths._blocking(boxes + props, rmin[2], paths.STEP_UP, paths.BODY)
     check("no node inside or against a solid box", all(paths.clear(p[:2], p[:2], walk, paths.CLEAR - 1) for p in nodes))
     pairs = {(i, j) for i in links for j, _ in links[i]}
     check("%d links, both ways, in node order, distances right" % len(pairs),
@@ -345,8 +351,9 @@ def check_paths(z, assets, src, boxes, rmin, rmax, rooms=None):
     check("lookup tree: %d records, each node in one leaf, and the walk to each node's point finds it" % len(recs),
           sorted(i for lf in leaves for i in lf) == list(range(n)) and
           all(i in paths.find_tree(recs, nodes, nodes[i]) for i in range(n)) and recs[0][0] >= 0)
-    me = find(z, assets, zw.ASSET_MAPENTS)
     text = src.string(src.ptr(me + 4)).decode("latin-1")
+    check("nothing within %g of the map's model" % paths.PROP_RADIUS, all(
+        max(abs(p[0] - PROP[0]), abs(p[1] - PROP[1])) > paths.PROP_RADIUS for p in nodes))
     check("entity string: %d node entities in node order, the other entities kept" % n,
           text.count('"node_pathnode"') == n and "initial_spawn_points" in text and "info_player_start" in text and
           '"origin" "%g %g %g"' % nodes[-1] in text and src.rd(me + 8, "i") == len(text))

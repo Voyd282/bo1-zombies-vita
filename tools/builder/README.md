@@ -133,3 +133,9 @@ visibility bits, tree) comes from Nacht's path dump; paths.py's docstring has it
 node is reachable from node 0, every link is a clear straight walk, visibility goes both ways, the tree finds every
 node, and the zone rewrites byte for byte. path_dump.py now also checks the visibility layout and finds the entity
 string inside the clip map.
+
+The map's own script models and script brush models that stay in the zone (Nacht's mobile generator, its window
+boards) are kept 48 units clear of, by their origin, since the game reported a node under the generator as "in
+solid". path_dump.py now scores a dozen ways of reading the visibility bits (linked and close nodes should see each
+other) and writes the bits whole to a second file, `<out>_vis.bin`, because the first guess did not fit Nacht's
+data.

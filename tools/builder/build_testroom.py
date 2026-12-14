@@ -832,7 +832,11 @@ def build(data, name, origin=None, map_textures=False, keep_props=False, rep=pri
         rep("zombie paths: this zone has no path data (gameworld), so none written")
     else:
         old_n = src.rd(gws + 4, "i")
-        path_nodes, links, vis = paths.plan_nodes((rmin, rmax), boxes, spawn0)
+        props = paths.prop_obstacles(ents, (rmin, rmax))
+        if props:
+            rep("zombie paths: kept clear of %d of the map's models standing in the rooms (%.0f units round each)" % (
+                len(props), paths.PROP_RADIUS))
+        path_nodes, links, vis = paths.plan_nodes((rmin, rmax), boxes + props, spawn0)
         if not path_nodes:
             raise zw.BuildError("no room for zombie path nodes on the floor")
         cut = len(path_nodes) - len(paths.reachable(links))

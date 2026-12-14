@@ -64,6 +64,31 @@ def clear(a, b, rects, pad):
     return True
 
 
+PROP_RADIUS = 48.0  # (the map's own models and brush models left in the rooms: kept clear of, by their origin)
+
+
+def prop_obstacles(ents, bounds):
+    """the map's script models and script brush models standing in the rooms (by origin; their size is not in the
+    entity string), as boxes for the path planner only: Nacht's mobile generator, window boards and the like"""
+    (x0, y0, floor), (x1, y1, _) = bounds
+    R = PROP_RADIUS
+    out = []
+    for e in ents:
+        c = e.get("classname", "")
+        if c not in ("script_model", "script_brushmodel") or "origin" not in e:
+            continue
+        try:
+            x, y, z = (float(v) for v in e["origin"].split())
+        except ValueError:
+            continue
+        if (x, y, z) == (0.0, 0.0, 0.0):
+            continue
+        if x0 - R < x < x1 + R and y0 - R < y < y1 + R and floor - 96 < z < floor + BODY:
+            out.append(("map %s %s" % (c, e.get("model", "")), (x - R, y - R, floor), (x + R, y + R, floor + BODY),
+                        None, []))
+    return out
+
+
 def plan_nodes(bounds, boxes, start=None):
     """nodes [(x, y, z)], links {i: [(j, distance)]} and visibility rows (sets) for the rooms: a grid of nodes over the
     floor, one in every doorway (under each lintel), links between near nodes a zombie can walk between in a straight

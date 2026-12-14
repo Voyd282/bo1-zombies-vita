@@ -14,6 +14,7 @@ Only numbers and names from your own converted zone go into the file.
 """
 import argparse
 import collections
+import math
 import os
 import struct
 import sys
@@ -124,25 +125,65 @@ def main():
             ones = sum(bin(b).count("1") for b in src.read(vis, vis_bytes))
             lines.append("   %d bits set of %d (count^2 = %d, count*(count-1)/2 = %d)" % (
                 ones, 8 * vis_bytes, count * count, count * (count - 1) // 2))
-            # which layout? one bit per ordered pair (row i skips i): linked nodes must see each other
+            # which layout? every candidate is scored: nodes joined by a link stand next to each other, so in the right
+            # layout nearly all of them see each other, and the bits agree both ways. A wrong layout scores near the
+            # share of bits set.
             vb = src.read(vis, vis_bytes)
+            half = count * (count - 1) // 2
+            nbits = 8 * len(vb)
 
-            def bit(i, j):
-                k = i * (count - 1) + (j if j < i else j - 1)
-                return (vb[k >> 3] >> (k & 7)) & 1 if (k >> 3) < len(vb) else 0
-            linked = seen = 0
+            def tri(i, j):  # unordered pair, lower triangle (bigger index first)
+                if i < j:
+                    i, j = j, i
+                return i * (i - 1) // 2 + j
+
+            def tri_up(i, j):  # unordered pair, upper triangle by rows
+                if i > j:
+                    i, j = j, i
+                return i * (2 * count - i - 1) // 2 + (j - i - 1)
+            layouts = [
+                ("ordered pairs, row i skips i", lambda i, j: i * (count - 1) + (j if j < i else j - 1)),
+                ("ordered pairs, column j skips j", lambda i, j: j * (count - 1) + (i if i < j else i - 1)),
+                ("full square, row by row (diagonal kept)", lambda i, j: i * count + j),
+                ("lower triangle, 2 bits a pair, first bit", lambda i, j: 2 * tri(i, j)),
+                ("lower triangle, 2 bits a pair, second bit", lambda i, j: 2 * tri(i, j) + 1),
+                ("upper triangle, 2 bits a pair, first bit", lambda i, j: 2 * tri_up(i, j)),
+                ("upper triangle, 2 bits a pair, second bit", lambda i, j: 2 * tri_up(i, j) + 1),
+                ("lower triangle, first half-table", lambda i, j: tri(i, j)),
+                ("lower triangle, second half-table", lambda i, j: half + tri(i, j)),
+                ("upper triangle, first half-table", lambda i, j: tri_up(i, j)),
+                ("upper triangle, second half-table", lambda i, j: half + tri_up(i, j)),
+                ("lower triangle, half-table by smaller index first", lambda i, j: tri(i, j) + (half if i < j else 0)),
+            ]
+            pairs = []
             for i in range(count):
                 n = nodes + NODE * i
                 lp = src.ptr(n + 64)
                 for j in range(src.rd(n + 62, "H") if lp else 0):
                     t = src.rd(lp + LINK * j + 4, "H")
                     if t < count and t != i:
-                        linked += 1
-                        seen += bit(i, t)
-            same = sum(bit(i, j) == bit(j, i) for i in range(count) for j in range(i + 1, count))
-            lines.append("   layout check (one bit per ordered pair, row by row): linked pairs that see each other "
-                         "%d of %d; pairs that agree both ways %d of %d" % (seen, linked, same,
-                                                                            count * (count - 1) // 2))
+                        pairs.append((i, t))
+            pos = [struct.unpack("<3f", src.read(nodes + NODE * k + 20, 12)) for k in range(count)]
+            near = [(i, j) for i in range(count) for j in range(i + 1, count)
+                    if 0 < math.dist(pos[i], pos[j]) < 96]
+            lines.append("   bits set: %.1f%% of all bits" % (100.0 * ones / max(1, nbits)))
+            lines.append("   layout check (score each way of reading the bits; the right one should see nearly every "
+                         "linked pair and %d pairs closer than 96 units):" % len(near))
+            for label, f in layouts:
+                def bit(i, j):
+                    k = f(i, j)
+                    return (vb[k >> 3] >> (k & 7)) & 1 if 0 <= k < nbits else 0
+                seen = sum(bit(i, j) for i, j in pairs)
+                close = sum(bit(i, j) for i, j in near)
+                same = sum(bit(i, j) == bit(j, i) for i in range(0, count, 3) for j in range(i + 1, count, 2))
+                tot = sum(1 for i in range(0, count, 3) for j in range(i + 1, count, 2))
+                lines.append("     %-50s linked %d of %d (%.1f%%), close %d of %d, agree both ways %.1f%%" % (
+                    label, seen, len(pairs), 100.0 * seen / max(1, len(pairs)), close, len(near),
+                    100.0 * same / max(1, tot)))
+            raw = os.path.splitext(args.out)[0] + "_vis.bin"
+            with open(raw, "wb") as f:
+                f.write(vb)
+            lines.append("   the visibility bytes are also written whole to %s" % os.path.basename(raw))
         if tree:
             lines.append("== lookup tree (first 40 of %d, 16 bytes: axis, split, then two children or a node list):"
                          % tree_count)
