@@ -71,7 +71,27 @@ before you spend time on Town.
 If ramp B is the right one, add `--flip` in step D. If the patches fail completely, use `--world models` in step D
 (the area as models plus invisible clip collision) and tell me what Radiant said, so I can fix the patch writer.
 
-## Step B: export TranZit with Husky
+## Step B: export TranZit with t6_export.py (in place of Husky)
+
+The 2026 Steam update of Black Ops 2 moved the game's asset tables, so Husky (made for the 2013 game) says "Black Ops
+2 is supported, but this EXE is not". `t6_export.py` does the same job and finds the tables itself each time. It only
+reads the game's memory. Windows, Python 3.8+, no extra packages.
+
+1. Start Black Ops 2 Zombies from Steam and load TranZit in a **solo** game (never online). Stay in the game.
+2. `py -3 t6_export.py check` finds the game and prints a few lines: the table's address, the map's name and counts.
+3. `py -3 t6_export.py map C:\port\export` writes `zm_transit.obj` + `.mtl` (game units, z up), `zm_transit.map`
+   (the props) and `zm_transit_images.txt` (every texture with its size and where its data is stored).
+4. Guns: `py -3 t6_export.py guns C:\port\guns` lists the gun models that are loaded in `guns_list.txt` (pick up or
+   buy the guns you want first, so they're loaded). Then `--export <name> ...` or `--all` writes each as OBJ + MTL
+   plus `<name>_skin.json` (bones and which bone moves each vertex, for the later step that makes them Vita guns).
+
+Textures are not exported yet: that is the next tool (it reads them from the game's own files, using the list in
+`zm_transit_images.txt`). `t6_export_selftest.py` runs it all on a made-up game in memory.
+
+Use `C:\port\export\zm_transit.obj` and `zm_transit.map` in step C wherever it says the Husky files.
+
+## Step B (old): export TranZit with Husky
+
 
 Husky (by Scobalula, github.com/Scobalula/Husky, Releases page) exports the map that a running Call of Duty game has
 loaded: the map's geometry as OBJ with an MTL, its textures as PNG, and a `.map` with the placements of the static
