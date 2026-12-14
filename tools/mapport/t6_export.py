@@ -246,7 +246,9 @@ def gfx_world_ok(mem, g):
         return False, "names %r %r" % (name, base)
     if not (0 < surfs < 1000000 and 0 < vcount < 20000000 and 0 < icount < 200000000):
         return False, "counts %d surfaces, %d vertices, %d indices" % (surfs, vcount, icount)
-    if vsize != 36 * vcount:
+    # The buffer can be a little larger than 36 bytes per vertex (padding
+    # between surfaces: TranZit has 5132 spare bytes), never smaller.
+    if not (36 * vcount <= vsize <= 2 * 36 * vcount):
         return False, "vertex buffer %d bytes for %d vertices" % (vsize, vcount)
     return True, ""
 
