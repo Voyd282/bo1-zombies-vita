@@ -139,3 +139,18 @@ boards) are kept 48 units clear of, by their origin, since the game reported a n
 solid". path_dump.py now scores a dozen ways of reading the visibility bits (linked and close nodes should see each
 other) and writes the bits whole to a second file, `<out>_vis.bin`, because the first guess did not fit Nacht's
 data.
+
+## Step 3, part 3: zombies in the rooms (--zombies)
+
+Nacht's own bits turned out to be a full square, row by row (bit i * count + j, every node seeing itself), so the
+builder now writes that, with the whole last row kept.
+
+`--zombies` moves the map's zombie spawners and entrances (the exterior_goal structs at its windows) onto path nodes
+outside the start room, and takes the windows' pieces (boards, clip, attack spots) out. Each entrance becomes open
+(no target, script_noteworthy no_blocker), so a zombie that reaches it goes straight on to the players. The zone
+volumes move too: the start zone's to the start points, the other zones' to the other rooms, so the start zone's
+spawners are live while you stand in the start room. To watch it, run FREE ROAM with `+set froam_zombies 1` (god
+mode stays on; the log gets "freeroam: zombies alive N, nearest D units").
+
+Unverified on the game: that the retail entrance code takes an open entrance this way, and that a moved zone volume
+still covers the start points (the builder moves each volume by its origin; its size stays the map's).

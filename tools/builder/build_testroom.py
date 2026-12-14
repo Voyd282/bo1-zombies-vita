@@ -550,7 +550,7 @@ def clone_material(src, template, name, image):
 
 
 # ------------------------------------------------------------------------------------------------ the build
-def build(data, name, origin=None, map_textures=False, keep_props=False, rep=print, rooms=None):
+def build(data, name, origin=None, map_textures=False, keep_props=False, rep=print, rooms=None, zombies=False):
     t0 = time.time()
     zone, assets, strings = zw.read_zone(data, name)
     src = zw.SrcSpace(zone, strings)
@@ -850,6 +850,22 @@ def build(data, name, origin=None, map_textures=False, keep_props=False, rep=pri
             src.set_ptr(me + 4, src.put(raw, 1), K_INLINE)
             src.wr(me + 8, "i", len(raw))
             rep("entity string: the map's %d path node entities replaced by %d" % (dropped, len(path_nodes)))
+            if zombies:
+                grid = rooms and rooms != (1, 1)
+                start_room = ((rmin[0], rmin[1]), (rmin[0] + ROOM_SIZE, rmin[1] + ROOM_SIZE) if grid else
+                              (rmax[0], rmax[1]))
+                text, counts, spots = paths.zombie_entities(text, path_nodes, start_room, spawns or [spawn0],
+                                                            ROOM_SIZE)
+                raw = text.encode("latin-1")
+                src.set_ptr(me + 4, src.put(raw, 1), K_INLINE)
+                src.wr(me + 8, "i", len(raw))
+                rep("zombies: %d spawners and %d entrances moved onto %d path nodes %s; %d window pieces "
+                    "(boards, clip, attack spots) taken out; %d zone volumes moved (the start zone's to the start "
+                    "points)" % (counts["spawners"], counts["entrances"], len(spots),
+                                 "outside the start room" if grid else "away from the start points",
+                                 counts["window pieces"], counts["volumes"]))
+                if not counts["spawners"] or not counts["entrances"]:
+                    rep("  WARNING: the map has no zombie spawners or no entrances (exterior_goal structs)")
 
     # ---- write and read back
     t1 = time.time()
@@ -889,6 +905,8 @@ def main():
     ap.add_argument("--map-textures", action="store_true", help="the map's floor material on every face")
     ap.add_argument("--keep-props", action="store_true", help="keep the map's static models and dynamic props")
     ap.add_argument("--rooms", metavar="COLSxROWS", help="a grid of rooms joined by doorways, e.g. 2x2 (step 3)")
+    ap.add_argument("--zombies", action="store_true",
+                    help="move the map's zombie spawners, entrances and zone volumes into the rooms (step 3)")
     args = ap.parse_args()
     rooms = None
     if args.rooms:
@@ -903,7 +921,7 @@ def main():
         data = f.read()
     try:
         new = build(data, os.path.basename(args.zone), tuple(args.origin) if args.origin else None,
-                    args.map_textures, args.keep_props, rep, rooms)
+                    args.map_textures, args.keep_props, rep, rooms, args.zombies)
     except zw.BuildError as e:
         rep("FAILED: %s" % e)
         new = None

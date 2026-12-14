@@ -76,6 +76,18 @@ def made_up_map(compact):
             b'"origin" "%g %g %g"\n}\n{\n"classname" "info_player_start"\n"origin" "900 900 50"\n}\n'
             b'{\n"origin" "0 0 0"\n"classname" "node_pathnode"\n}\n{\n"origin" "100 0 0"\n"classname" "node_pathnode"\n}\n'
             b'{\n"classname" "script_model"\n"model" "gp_fake_generator"\n"origin" "%g %g 2"\n}\n'
+            b'{\n"classname" "actor_zombie_gp_fake"\n"targetname" "start_zone_spawners"\n"script_noteworthy" "zombie_spawner"\n'
+            b'"origin" "-900 -50 10"\n"target" "auto91"\n"count" "9999"\n}\n'
+            b'{\n"classname" "actor_zombie_gp_fake"\n"targetname" "box_zone_spawners"\n"script_noteworthy" "zombie_spawner"\n'
+            b'"origin" "-950 -50 10"\n"target" "auto92"\n}\n'
+            b'{\n"classname" "script_struct"\n"targetname" "exterior_goal"\n"target" "gp_win1"\n"origin" "450 1062 18"\n}\n'
+            b'{\n"classname" "script_brushmodel"\n"model" "*1"\n"targetname" "gp_win1"\n"script_parameters" "board"\n'
+            b'"origin" "474 1016 86"\n}\n'
+            b'{\n"classname" "script_struct"\n"targetname" "gp_win1"\n"radius" "36"\n"origin" "450 1014 18"\n}\n'
+            b'{\n"classname" "info_volume"\n"model" "*1"\n"targetname" "start_zone"\n"target" "start_zone_spawners"\n'
+            b'"script_noteworthy" "player_volume"\n"origin" "9 -154 72"\n}\n'
+            b'{\n"classname" "info_volume"\n"model" "*1"\n"targetname" "box_zone"\n"target" "box_zone_spawners"\n'
+            b'"script_noteworthy" "player_volume"\n"origin" "64 806 70"\n}\n'
             b'\0' % (SPAWN + PROP))
     me = src.alloc(12, 4)
     src.set_ptr(me, src.cstr("maps/gp_fake.d3dbsp"))
@@ -343,7 +355,8 @@ def check_paths(z, assets, src, boxes, rmin, rmax, rooms=None):
     check("every link a straight walk, clear of every box by %g" % paths.CLEAR,
           all(paths.clear(nodes[i][:2], nodes[j][:2], walk, paths.CLEAR - 1e-3) for i, j in pairs))
     check("every node reachable from node 0", len(paths.reachable(links)) == n)
-    check("visibility: %d bytes, one bit for each ordered pair" % len(vis), len(vis) == (n * (n - 1) + 7) // 8)
+    check("visibility: %d bytes, a full square of bits" % len(vis), len(vis) == (n * n + 7) // 8)
+    check("visibility: every node sees itself", all(paths.vis_of(vis, n, i, i) for i in range(n)))
     check("visibility: both ways, and every linked pair sees each other",
           all(paths.vis_of(vis, n, i, j) == paths.vis_of(vis, n, j, i) for i in range(n) for j in range(n) if i != j)
           and all(paths.vis_of(vis, n, i, j) for i, j in pairs))
@@ -401,11 +414,48 @@ def walkable(boxes, rmin, rmax, start, radius=15.0, step=16.0):
     return seen, True
 
 
+def check_zombies(z, assets, src, rmin, rmax, grid):
+    """--zombies: spawners and entrances on path nodes away from the start, windows gone, zone volumes in place"""
+    me = find(z, assets, zw.ASSET_MAPENTS)
+    ents = bt.parse_entities(src.string(src.ptr(me + 4)).decode("latin-1"))
+    gws = find(z, assets, zw.ASSET_GAMEWORLD_SP)
+    nodes, _, _, _ = paths.read(src, gws)
+    spots = {(round(n[0], 1), round(n[1], 1)) for n in nodes}
+
+    def xyz(e):
+        return tuple(float(v) for v in e["origin"].split())
+
+    def in_start(p):
+        return rmin[0] <= p[0] <= rmin[0] + bt.ROOM_SIZE and rmin[1] <= p[1] <= rmin[1] + bt.ROOM_SIZE
+    sp = [e for e in ents if e.get("classname", "").startswith("actor_zombie")]
+    go = [e for e in ents if e.get("targetname") == "exterior_goal"]
+    vol = [e for e in ents if e.get("classname") == "info_volume"]
+    check("zombies: both spawners kept, on path nodes, no target", len(sp) == 2 and all(
+        (round(xyz(e)[0], 1), round(xyz(e)[1], 1)) in spots and "target" not in e for e in sp))
+    check("zombies: spawners keep their zone name and count", sorted(e["targetname"] for e in sp) == [
+        "box_zone_spawners", "start_zone_spawners"] and any(e.get("count") == "9999" for e in sp))
+    if grid:
+        check("zombies: spawners and entrances outside the start room", not any(in_start(xyz(e)) for e in sp + go))
+    check("zombies: the entrance is open (no boards), on a path node", len(go) == 1 and "target" not in go[0] and
+          go[0].get("script_noteworthy") == "no_blocker" and (round(xyz(go[0])[0], 1), round(xyz(go[0])[1], 1)) in spots)
+    check("zombies: the window's boards and attack spot are gone", not any(e.get("targetname") == "gp_win1" for e in ents))
+    st = [e for e in vol if e.get("targetname") == "start_zone"]
+    check("zombies: the start zone's volume is at the start point, its spawner link kept",
+          len(st) == 1 and abs(xyz(st[0])[0] - SPAWN[0]) < 1 and abs(xyz(st[0])[1] - SPAWN[1]) < 1 and
+          st[0].get("target") == "start_zone_spawners")
+    bx = [e for e in vol if e.get("targetname") == "box_zone"]
+    check("zombies: the other zone's volume is inside the rooms%s" % (", outside the start room" if grid else ""),
+          len(bx) == 1 and rmin[0] < xyz(bx[0])[0] < rmax[0] and rmin[1] < xyz(bx[0])[1] < rmax[1] and
+          (not grid or not in_start(xyz(bx[0]))))
+    check("zombies: the other entities are kept", any(e.get("classname") == "script_model" for e in ents) and
+          any(e.get("classname") == "info_player_start" for e in ents))
+
+
 def test_rooms(compact, cols, rows):
     print("\n== %d-byte vertices, --rooms %dx%d" % (36 if compact else 44, cols, rows))
     data, _ = made_up_map(compact)
     lines = []
-    new = bt.build(data, "fake.ff", rep=lambda s="": lines.append(s), rooms=(cols, rows))
+    new = bt.build(data, "fake.ff", rep=lambda s="": lines.append(s), rooms=(cols, rows), zombies=True)
     print("  " + "\n  ".join(lines))
     z, assets, strings = zw.read_zone(new, "built.ff")
     check("the new zone reads back, every stream byte", True)
@@ -449,6 +499,7 @@ def test_rooms(compact, cols, rows):
         faced = faced and nl > 0 and bt.dot(n, pn) / nl > 0.99
     check("every face's triangles face the way its normal points", faced)
     check_paths(z, assets, src, boxes, rmin, rmax, (cols, rows))
+    check_zombies(z, assets, src, rmin, rmax, cols * rows > 1)
     again = zw.write_zone(src, zw.LIST, strings)
     check("rewriting the new zone gives it back byte for byte", zw.zone_stream(again) == zw.zone_stream(new))
 

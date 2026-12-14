@@ -144,7 +144,7 @@ def main():
             layouts = [
                 ("ordered pairs, row i skips i", lambda i, j: i * (count - 1) + (j if j < i else j - 1)),
                 ("ordered pairs, column j skips j", lambda i, j: j * (count - 1) + (i if i < j else i - 1)),
-                ("full square, row by row (diagonal kept)", lambda i, j: i * count + j),
+                ("full square, row by row (diagonal kept; the builder's)", lambda i, j: i * count + j),
                 ("lower triangle, 2 bits a pair, first bit", lambda i, j: 2 * tri(i, j)),
                 ("lower triangle, 2 bits a pair, second bit", lambda i, j: 2 * tri(i, j) + 1),
                 ("upper triangle, 2 bits a pair, first bit", lambda i, j: 2 * tri_up(i, j)),

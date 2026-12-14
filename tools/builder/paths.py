@@ -9,7 +9,7 @@ Layout, from the zone loader (Load_PathData, Load_pathnode_t) and Nacht's path d
   angle (+32), forward x y (+36), radius (+44), use distance (+48), two overlap nodes (+52, -1), +60 -1, link count
   (+62, u16), links (+64). A link (12 bytes): distance (float), node (u16), then zeros. Links run in node order.
   Visibility: one bit for every ordered pair of different nodes, row by row (node i's row skips i itself):
-  bit i * (count - 1) + (j if j < i else j - 1). Nacht's node 0 row matches its links (1, 2, 4, 319, 320).
+  bit i * count + j (a full square, row by row, diagonal kept), found by scoring Nacht's bits (path_dump.py).
   Tree (16 bytes): axis (0 x, 1 y), split, then the two children (pointers into the tree: the first below the split,
   the second at or above it); a leaf has axis -1, then a node count and a pointer to the u16 node numbers.
 """
@@ -138,17 +138,21 @@ def reachable(links, first=0):
 
 
 def vis_bits(vis):
+    """a full square, row by row: bit i * count + j, the diagonal set (every node sees itself). Nacht's own bits
+    read this way (its linked pairs 96%, pairs closer than 96 units 413 of 417, its diagonal 633 of 670). Nacht keeps
+    only ceil(count * (count - 1) / 8) bytes, which cuts the last node's row short; these keep the whole square, so
+    the game never reads past the end."""
     n = len(vis)
-    out = bytearray((n * (n - 1) + 7) // 8)
+    out = bytearray((n * n + 7) // 8)
     for i, row in enumerate(vis):
-        for j in row:
-            k = i * (n - 1) + (j if j < i else j - 1)
+        for j in set(row) | {i}:
+            k = i * n + j
             out[k >> 3] |= 1 << (k & 7)
     return bytes(out)
 
 
 def vis_of(data, n, i, j):
-    k = i * (n - 1) + (j if j < i else j - 1)
+    k = i * n + j
     return (data[k >> 3] >> (k & 7)) & 1
 
 
@@ -278,3 +282,116 @@ def node_entities(text, nodes):
         out += "\n"
     out += "".join('{\n"origin" "%g %g %g"\n"classname" "node_pathnode"\n}\n' % p for p in nodes)
     return out + end, dropped
+
+
+# ---- step 3, part 3: the map's zombie spawners, entrances and zone volumes moved into the rooms (--zombies)
+#
+# Retail zombies (maps\_zombiemode_spawner) walk from their spawner to one of the 3 closest "exterior_goal" structs
+# (a window), tear its boards down, then hunt the players. An exterior_goal with no target, or with script_noteworthy
+# "no_blocker", has no boards to tear, so the zombie goes straight on to the players: the rooms use the map's own
+# entrances that way, moved onto path nodes in the rooms. The windows' own pieces (boards, clip, attack spots: the
+# entities named by each entrance's target) are taken out with them. Spawners belong to a zone by their targetname and
+# spawn only while a player stands in one of that zone's volumes (info_volume): the start zone's volumes go to the
+# start points, the other zones' to the other rooms.
+
+ZONE_Z = 56.0     # a moved zone volume's origin above the floor (Nacht's ground-floor volumes sit about 55 above it)
+ZONE_START = "start_zone"
+
+
+def _blocks(text):
+    import re
+    body = text.rstrip("\0")
+    out, pos = [], 0
+    for m in re.finditer(r"\{([^{}]*)\}\n?", body):
+        out.append(("raw", body[pos:m.start()]))
+        out.append(("ent", re.findall(r'"([^"]*)"\s+"([^"]*)"', m.group(1))))
+        pos = m.end()
+    out.append(("raw", body[pos:]))
+    return out
+
+
+def _get(kv, key):
+    return next((v for k, v in kv if k == key), None)
+
+
+def _set(kv, key, value):
+    """kv with key set (or taken out when value is None), order kept"""
+    out, done = [], False
+    for k, v in kv:
+        if k == key:
+            if value is not None and not done:
+                out.append((k, value))
+            done = True
+        else:
+            out.append((k, v))
+    if not done and value is not None:
+        out.append((key, value))
+    return out
+
+
+def zombie_entities(text, nodes, start_room, spawns, room_size):
+    """the entity string with the zombie spawners, entrances and zone volumes moved into the rooms;
+    returns (text, counts {spawners, entrances, window pieces, volumes}, spawn spots)"""
+    end = "\0" if text.endswith("\0") else ""
+    blocks = _blocks(text)
+    floor = min(n[2] for n in nodes)
+    (sx0, sy0), (sx1, sy1) = start_room
+    s0 = min(spawns, key=lambda p: p[2])
+
+    def in_start(p):
+        return sx0 <= p[0] <= sx1 and sy0 <= p[1] <= sy1
+    far = [n for n in nodes if not in_start(n)]
+    if not far:  # (one room: the half of the nodes farthest from the start points)
+        far = sorted(nodes, key=lambda n: -math.dist(n[:2], s0[:2]))[:max(1, len(nodes) // 2)]
+    far.sort(key=lambda n: (math.atan2(n[1] - s0[1], n[0] - s0[0]), -math.dist(n[:2], s0[:2])))
+    # spread the spots: every 7th node round the start, so neighbours in the list are not neighbours on the floor
+    step = 7 if len(far) % 7 else 5
+    spots = [far[(k * step) % len(far)] for k in range(len(far))] if len(far) > 1 else far
+
+    ents = [kv for kind, kv in blocks if kind == "ent"]
+    windows = {_get(kv, "target") for kv in ents
+               if _get(kv, "classname") == "script_struct" and _get(kv, "targetname") == "exterior_goal"} - {None}
+    zones = []
+    for kv in ents:
+        if _get(kv, "classname") == "info_volume" and _get(kv, "targetname") and _get(kv, "targetname") not in zones:
+            zones.append(_get(kv, "targetname"))
+    start_zone = ZONE_START if ZONE_START in zones else (zones[0] if zones else None)
+    # the other rooms' centres, for the other zones' volumes
+    centres = []
+    for n in far:
+        c = (sx0 + room_size / 2 + room_size * round((n[0] - sx0 - room_size / 2) / room_size),
+             sy0 + room_size / 2 + room_size * round((n[1] - sy0 - room_size / 2) / room_size))
+        if c not in centres and not in_start(c):
+            centres.append(c)
+    counts = {"spawners": 0, "entrances": 0, "window pieces": 0, "volumes": 0}
+    k_sp = k_go = k_st = 0
+    out = []
+    for kind, kv in blocks:
+        if kind == "raw":
+            out.append(kv)
+            continue
+        cls, tn = _get(kv, "classname") or "", _get(kv, "targetname")
+        if tn in windows and not (cls == "script_struct" and tn == "exterior_goal"):
+            counts["window pieces"] += 1
+            continue
+        if cls.startswith("actor_zombie") or (cls.startswith("actor_") and _get(kv, "script_noteworthy") == "zombie_spawner"):
+            p = spots[(k_sp * 3) % len(spots)]
+            k_sp += 1
+            kv = _set(_set(kv, "origin", "%g %g %g" % (p[0], p[1], p[2] + 1)), "target", None)
+            counts["spawners"] += 1
+        elif cls == "script_struct" and tn == "exterior_goal":
+            p = spots[(k_go * 3 + 1) % len(spots)]
+            k_go += 1
+            kv = _set(_set(_set(kv, "origin", "%g %g %g" % (p[0], p[1], p[2])), "target", None),
+                      "script_noteworthy", "no_blocker")
+            counts["entrances"] += 1
+        elif cls == "info_volume" and tn in zones:
+            if tn == start_zone or not centres:
+                p = spawns[k_st % len(spawns)]
+                k_st += 1
+            else:
+                p = centres[(zones.index(tn) - 1) % len(centres)]
+            kv = _set(kv, "origin", "%g %g %g" % (p[0], p[1], floor + ZONE_Z))
+            counts["volumes"] += 1
+        out.append("{\n" + "".join('"%s" "%s"\n' % (k, v) for k, v in kv) + "}\n")
+    return "".join(out) + end, counts, spots
