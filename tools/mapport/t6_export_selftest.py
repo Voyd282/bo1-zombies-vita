@@ -96,6 +96,7 @@ def make_game():
     mem.w(sec + 8, "2I", data_size, data_va)
     data = base + data_va
     heap = Heap(mem, 0x10000000, 0x200000)
+    heap_name_later = []
 
     # a decoy run of pointers into the module before the real table
     for i in range(40):
@@ -108,6 +109,15 @@ def make_game():
     stor[tx.T_GFXWORLD] = gfx
     for t in range(tx.POOL_COUNT):
         mem.w(table + 4 * t, "I", stor[t])
+    # like the 2026 game: module pointers just before the table, and other world assets named after the map, so
+    # the table read 2 or 4 entries early also passes the name test (entry 17 is then the game world or com world)
+    for i in range(1, 5):
+        mem.w(table - 4 * i, "I", data + 0x100)
+    for t in (13, 15):
+        mem.w(stor[t], "I", heap_name_later.append(t) or 0)
+    sizes = [64] * tx.POOL_COUNT
+    sizes[tx.T_XMODEL], sizes[tx.T_MATERIAL], sizes[tx.T_GFXWORLD] = 16, 100, 1
+    mem.w(table - 0x3C0, "%dI" % tx.POOL_COUNT, *sizes)
 
     # images and materials
     def image(name, w, h):
@@ -163,7 +173,12 @@ def make_game():
     struct.pack_into("<9f", sm, 16, 0, 1, 0, -1, 0, 0, 0, 0, 1)  # yaw 90
     struct.pack_into("<fI", sm, 52, 1.5, prop)
     smp = heap.put(bytes(sm))
-    mem.w(gfx, "2I", heap.s("maps/zm_test.d3dbsp"), heap.s("zm_test"))
+    mapname = heap.s("maps/zm_test.d3dbsp")
+    mem.w(gfx, "2I", mapname, heap.s("zm_test"))
+    for t in heap_name_later:
+        mem.w(stor[t], "I", mapname)
+    for t in (1, 3):  # plausible first names at +4 in the pools the early reads take for "models"
+        mem.w(stor[t] + 4, "I", heap.s("default"))
     mem.w(gfx + 16, "I", 2)
     mem.w(gfx + 0x1A8, "3I", 8, 8 * 36, vb)
     mem.w(gfx + 0x1C4, "2I", len(idx), ib)
@@ -208,8 +223,12 @@ XM = tx.XMODEL_SIZE
 def main():
     mem = make_game()
     out = tempfile.mkdtemp(prefix="t6x_")
-    addr, pools = tx.find_pools(mem, mem.base, log=lambda *_: None)
-    check("found the real asset table, not the decoy", addr == mem.base + 0x1000 + 0x400)
+    logs = []
+    addr, pools, sizes = tx.find_pools(mem, mem.base, log=logs.append)
+    check("found the real asset table, not the decoys", addr == mem.base + 0x1000 + 0x400)
+    check("the early reads were candidates too and were turned down",
+          sum("map world no" in l for l in logs) >= 2)
+    check("pool sizes read", sizes is not None and sizes[tx.T_XMODEL] == 16)
     check("map export runs", tx.main(["map", out], mem=mem) == 0)
     obj = os.path.join(out, "zm_test.obj")
     m = objmesh.read_obj(obj)

@@ -214,11 +214,52 @@ def find_pools(mem, base, log=print, verbose=False):
     if not found:
         raise SystemExit("didn't find the asset table. Is a map loaded (not the main menu)? If it still fails, send "
                          "me the output of: py -3 t6_export.py check --verbose")
-    if len(found) > 1:
-        log("  %d candidates, using the first: %s" % (len(found), ", ".join("0x%x" % f[0] for f in found[:5])))
-    addr, model, gfx = found[0]
+    # several assets of a map share its name (collision, game world, entities, graphics), so a table read a few
+    # entries off can pass the name test: keep the one whose entry 17 really is the graphics world
+    scored = []
+    for addr, model, gfx in found:
+        k = (addr - dstart) // 4
+        table = words[k:k + POOL_COUNT]
+        ok, why = gfx_world_ok(mem, table[T_GFXWORLD])
+        sizes = pool_sizes(mem, addr)
+        scored.append((ok, addr, model, gfx, table, sizes, why))
+        if verbose or len(found) > 1:
+            log("  candidate 0x%x: map world %s%s" % (addr, "looks right" if ok else "no (%s)" % why,
+                                                    ", pool sizes found" if sizes else ""))
+    good = [x for x in scored if x[0]]
+    if not good:
+        raise SystemExit("found %d tables named after the map, but none holds the map's graphics the way this "
+                         "script expects: the layout may have changed. Send me this whole output." % len(found))
+    _, addr, model, gfx, table, sizes, _ = good[0]
     log("asset table at 0x%x (Husky's 2013 address was 0xd41240); first model '%s', map '%s'" % (addr, model, gfx))
-    return addr, words[(addr - dstart) // 4:(addr - dstart) // 4 + POOL_COUNT]
+    return addr, table, sizes
+
+
+def gfx_world_ok(mem, g):
+    try:
+        name, base = mem.cstr(mem.u32(g)), mem.cstr(mem.u32(g + 4))
+        surfs, vcount, vsize = mem.u32(g + 16), mem.u32(g + 0x1A8), mem.u32(g + 0x1AC)
+        icount = mem.u32(g + 0x1C4)
+    except ReadError as e:
+        return False, str(e)
+    if not (plausible_name(name, "maps/") and plausible_name(base)):
+        return False, "names %r %r" % (name, base)
+    if not (0 < surfs < 1000000 and 0 < vcount < 20000000 and 0 < icount < 200000000):
+        return False, "counts %d surfaces, %d vertices, %d indices" % (surfs, vcount, icount)
+    if vsize != 36 * vcount:
+        return False, "vertex buffer %d bytes for %d vertices" % (vsize, vcount)
+    return True, ""
+
+
+def pool_sizes(mem, addr):
+    """the pool size table, 0x3c0 bytes before the pool table in both the 2013 and 2026 games; None if not there"""
+    try:
+        sizes = struct.unpack("<%dI" % POOL_COUNT, mem.read(addr - 0x3C0, 4 * POOL_COUNT))
+    except ReadError:
+        return None
+    if sizes[T_GFXWORLD] == 1 and 16 <= sizes[T_XMODEL] <= 20000 and 16 <= sizes[T_MATERIAL] <= 50000:
+        return sizes
+    return None
 
 
 # ---------------------------------------------------------------- shared decoders
@@ -409,12 +450,15 @@ def export_map(mem, pools, out, log=print):
 
 
 # ---------------------------------------------------------------- the models (guns)
-def model_pool(mem, pools):
-    """[(address, name)] of the loaded models: the pool runs from its table entry to the next pool above it"""
+def model_pool(mem, pools, sizes=None):
+    """[(address, name)] of the loaded models: the pool's size from the size table, or else up to the next pool"""
     start = pools[T_XMODEL]
     above = [p for p in pools if p > start]
     end = min(above) if above else start + 4 + XMODEL_SIZE * 4000
     count = min((end - start - 4) // XMODEL_SIZE, 20000)
+    if sizes:
+        count = sizes[T_XMODEL]
+        end = start + 4 + XMODEL_SIZE * count
     raw = mem.read_big(start + 4, XMODEL_SIZE * count)
     out = []
     for i in range(count):
@@ -529,9 +573,11 @@ def main(argv=None, mem=None):
             raise SystemExit("this runs on Windows, next to the running game")
         mem = WinProcess()
     print("game: %s, module at 0x%x" % (PROCESS, getattr(mem, "base", 0x400000)))
-    addr, pools = find_pools(mem, getattr(mem, "base", 0x400000), verbose=getattr(a, "verbose", False))
+    addr, pools, sizes = find_pools(mem, getattr(mem, "base", 0x400000), verbose=getattr(a, "verbose", False))
     if a.cmd == "check":
-        models = model_pool(mem, pools)
+        models = model_pool(mem, pools, sizes)
+        print("pool sizes: %s" % ("models %d, materials %d, images %d" % (sizes[T_XMODEL], sizes[T_MATERIAL],
+              sizes[T_IMAGE]) if sizes else "not found (the model list is bounded another way)"))
         print("models loaded: %d (gun-like names: %d)" % (len(models), sum(bool(GUN_RE.search(n)) for _, n in models)))
         g_ = pools[T_GFXWORLD]
         print("map vertices %d, indices %d, surfaces %d, static models %d" % (
@@ -541,7 +587,7 @@ def main(argv=None, mem=None):
         export_map(mem, pools, a.out)
         return 0
     os.makedirs(a.out, exist_ok=True)
-    models = model_pool(mem, pools)
+    models = model_pool(mem, pools, sizes)
     listed = [(p, n) for p, n in models if a.every_model or GUN_RE.search(n)]
     with open(os.path.join(a.out, "guns_list.txt"), "w", encoding="utf-8") as f:
         f.write("# loaded models%s: name bones surfaces\n" % ("" if a.every_model else " with gun-like names"))
